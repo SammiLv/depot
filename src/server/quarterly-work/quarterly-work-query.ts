@@ -17,6 +17,7 @@ import {
   type ActivePeriod,
 } from "@/server/quarterly-work/quarterly-work-period-filters";
 import { normalizeValueTrackStatus } from "@/server/quarterly-work/value-track-constants";
+import { isFormalProject, isPlanningRecord } from "@/server/quarterly-work/planning-status-constants";
 import {
   doesCalendarQuarterOverlapTrackingWindow,
   doesYearOverlapTrackingWindow,
@@ -37,7 +38,7 @@ type DataScopeInput = {
 type WorkspaceStatusFilter = ProjectStatus | "DELAYED" | "all";
 type WorkspaceViewMode = "card" | "list";
 type ProjectPanelMode = "task" | "value";
-type WorkspacePanel = "goal" | "project" | "task" | "value";
+type WorkspacePanel = "goal" | "project" | "task" | "value" | "plan";
 
 type QuarterlyWorkQueryOptions = {
   selectedYear?: number;
@@ -627,7 +628,8 @@ function getProjectManagementUserWhere(currentUser: DataScopeInput, departmentOr
 }
 
 function normalizeWorkspacePanel(value: string | undefined): WorkspacePanel | null {
-  if (value === "goal" || value === "project" || value === "task" || value === "value") {
+  // plan 仅目标规划页的「规划」tab 使用，项目需求页不识别（page.tsx 有重定向兜底）
+  if (value === "goal" || value === "project" || value === "task" || value === "value" || value === "plan") {
     return value;
   }
   return null;
@@ -685,7 +687,7 @@ export async function getQuarterlyWorkData(currentUser: DataScopeInput, options?
       : await getDescendantOrgNodeIds(currentUser.orgNodeId ?? null);
   const ownerWhere = getProjectManagementScopeWhere(currentUser, departmentOrgNodeId, scopedOrgNodeIds);
 
-  const [orgNodes, users, projects, works, productGoals, valueTracks] = await Promise.all([
+  const [orgNodes, users, rawProjects, works, productGoals, valueTracks] = await Promise.all([
     prisma.orgNode.findMany({
       where: scopedOrgNodeIds === null
         ? { nodeType: { in: ["DEPARTMENT", "TEAM"] } }
@@ -743,6 +745,9 @@ export async function getQuarterlyWorkData(currentUser: DataScopeInput, options?
       orderBy: [{ trackingSequence: "asc" }, { trackedAt: "desc" }],
     }),
   ]);
+
+  // 规划状态过滤：PLANNING（规划中）/CANCELLED（已取消）不进入项目侧列表与统计，仅目标规划页的规划 tab 使用
+  const projects = rawProjects.filter((project) => isFormalProject(project.planningStatus));
 
   const { orgNodeById, departmentOrgNodeIdByTeamOrgNodeId } = buildDepartmentAndTeamMaps(orgNodes);
   const departments = orgNodes
@@ -1075,7 +1080,7 @@ export async function getQuarterlyWorkData(currentUser: DataScopeInput, options?
 
   const productGoalById = new Map(productGoals.map((goal) => [goal.id, goal]));
   const productGoalIdsByProjectId = new Map(
-    projects.map((project) => [project.id, project.productGoalLinks.map((link) => link.productGoalId)]),
+    rawProjects.map((project) => [project.id, project.productGoalLinks.map((link) => link.productGoalId)]),
   );
   const projectById = new Map(projects.map((project) => [project.id, project]));
   const activeWorksByProject = new Map<string, typeof activeWorks>();
@@ -1625,6 +1630,10 @@ export async function getQuarterlyWorkData(currentUser: DataScopeInput, options?
       .map(toValueOverviewItem),
     valueTrackItems,
     goalNavigationItems,
+    // 规划 tab 数据集：全部行（含已规划），由前端状态 pill 控制默认隐藏已规划
+    planWorkspaceItems: rawProjects
+      .filter((project) => isPlanningRecord(project.planningStatus))
+      .map((project) => ({ ...toProjectBoardItem(project), planningStatus: project.planningStatus })),
     projectWorkspaceItems,
     valueWorkspaceItems,
     taskWorkspaceItems,

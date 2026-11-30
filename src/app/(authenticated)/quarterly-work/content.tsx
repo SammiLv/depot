@@ -5,8 +5,50 @@ import { createPortal } from "react-dom";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { DatePicker as RjDatePicker, DateRangePicker as RjDateRangePicker, Input as RjInput, Popover, Select as RjSelect, Textarea as RjTextarea } from "@rjmart/ui";
 import { Badge, Card, Progress } from "@/components/ui-kit";
-import { createProductGoal, createProject, createQuarterlyWork, createValueTrack, backfillQuarterlyWork, deleteProductGoal, deleteProject, deleteQuarterlyWork, deleteValueTrack, submitValueTrack, updateProductGoal, updateProject, updateProjectValue, updateQuarterlyWork } from "@/server/quarterly-work/actions";
+import { createProject, createQuarterlyWork, createValueTrack, backfillQuarterlyWork, deleteProject, deleteQuarterlyWork, deleteValueTrack, submitValueTrack, updateProject, updateProjectValue, updateQuarterlyWork } from "@/server/quarterly-work/actions";
 import type { getQuarterlyWorkData } from "@/server/quarterly-work/quarterly-work-query";
+import {
+  Dialog,
+  EmptyProjectSection,
+  FormRow,
+  ListStatusTag,
+  MemberPicker,
+  OperationLogDialog,
+  ProductGoalMultiPicker,
+  StickyFormFooter,
+  StickyFormScroll,
+  WorkspaceFilterSelect,
+  WorkspaceStatusTabs,
+  buildMemberPickerOptions,
+  CREATE_MENU_OFFSET_X,
+  CREATE_MENU_OFFSET_Y,
+  CREATE_MENU_VIEWPORT_MARGIN,
+  dropdownPanelEnterBodyClass,
+  dropdownPanelEnterClass,
+  editableProjectStatuses,
+  formatDateTimeLabel,
+  goalStickyActionClass,
+  goalStickyActionShadow,
+  goalStickyNameClass,
+  goalStickyNameShadow,
+  matchesFuzzySearch,
+  memberBelongsToDepartment,
+  plainStatusSelection,
+  projectStatusTagClass,
+  projectTitleByStatus,
+  renderRequiredLabel,
+  quarterOptions,
+  resolveDefaultOwnerId,
+  resolveMemberOptionsForForm,
+  stickyDialogFormClassName,
+  toggleFilterKey,
+  useWorkspaceCardColumnCount,
+  validateSelectedProductGoalIds,
+  valueJudgementLabel,
+  type MemberOption,
+  type MemberPickerOption,
+  type ProjectStatus,
+} from "@/components/quarterly-work-shared";
 import { matchesDepartmentAndTeamScope } from "@/server/quarterly-work/quarterly-work-period-filters";
 import { getValueTrackingTaskDates } from "@/server/quarterly-work/value-tracking-period";
 import {
@@ -30,7 +72,6 @@ type BoardTab = "goal" | "project" | "board" | "value" | "log";
 type ViewMode = "card" | "list";
 type WorkspaceStatus = "all" | "DELAYED" | "NOT_STARTED" | "IN_PROGRESS" | "LAUNCHED" | "COMPLETED" | "CLOSED";
 type ColumnStatus = Props["data"]["columns"][number]["status"];
-type ProjectStatus = Props["data"]["projectColumns"][number]["status"];
 type BoardItem = Props["data"]["columns"][number]["items"][number];
 type ProjectBoardItem = Props["data"]["projectColumns"][number]["items"][number];
 type ProjectWorkspaceItem = Props["data"]["projectWorkspaceItems"][number];
@@ -60,8 +101,6 @@ type ValueTrackDialogState = {
   project: ProjectWorkspaceItem | null;
 } | null;
 type ValueOverviewDialogState = Props["data"]["valueOverviewItems"][number] | null;
-type ProductGoalDialogState = Props["data"]["productGoalColumns"][number]["items"][number] | null;
-type ProductGoalDeleteState = Props["data"]["productGoalColumns"][number]["items"][number] | null;
 type ValueTrackDeleteState = Props["data"]["valueTrackItems"][number] | null;
 type ProjectDeleteState = Props["data"]["projectColumns"][number]["items"][number] | Props["data"]["valueOverviewItems"][number] | null;
 type BoardDeleteState = Props["data"]["columns"][number]["items"][number] | null;
@@ -75,21 +114,6 @@ const columnTitleByStatus: Record<ColumnStatus, string> = {
   CLOSED: "关闭",
 };
 
-const projectTitleByStatus: Record<ProjectStatus, string> = {
-  NOT_STARTED: "未启动",
-  IN_PROGRESS: "进行中",
-  LAUNCHED: "已上线",
-  COMPLETED: "已完成",
-  CLOSED: "关闭",
-};
-
-const projectStatusTagClass: Record<ProjectStatus, string> = {
-  NOT_STARTED: "bg-[#F5F5F5] text-[#181818]",
-  IN_PROGRESS: "bg-[#E8F2FF] text-[#3069F9]",
-  LAUNCHED: "bg-[#E8FFEA] text-[#00B42A]",
-  COMPLETED: "bg-[#E8FFEA] text-[#00B42A]",
-  CLOSED: "bg-[#FFECE8] text-[#F53F3F]",
-};
 
 function valueTrackStatusClass(status: string) {
   if (status === VALUE_TRACK_STATUS_OBSERVING) return "text-[#3069F9]";
@@ -99,30 +123,6 @@ function valueTrackStatusClass(status: string) {
 
 function emptyMetricText(value: string | null | undefined) {
   return value?.trim() ? value : "-";
-}
-
-/** 状态多选：Shift+点击切换选中态（已选则反选移除，未选则追加） */
-function toggleFilterKey<T>(list: readonly T[], key: T): T[] {
-  return list.includes(key) ? list.filter((item) => item !== key) : [...list, key];
-}
-
-/**
- * 状态 pill 普通点击语义：
- * - 多选时点【已选中】的项：反选移除它，保留未点击的其他状态；
- * - 其他情况：单选替换为点击项（已单选它则取消回到全部）。
- * 追加多选只能 Shift+点击（toggleFilterKey）。
- */
-function plainStatusSelection<T>(current: readonly T[], key: T): T[] {
-  if (current.length >= 2 && current.includes(key)) {
-    return current.filter((item) => item !== key);
-  }
-  return current.length === 1 && current[0] === key ? [] : [key];
-}
-
-function valueJudgementLabel(value: string | null | undefined) {
-  if (!value?.trim()) return "-";
-  if (value === "超出预期") return "超预期";
-  return value;
 }
 
 function valueJudgementTone(value: string | null | undefined) {
@@ -139,7 +139,6 @@ function valueJudgementTone(value: string | null | undefined) {
 }
 
 const editableStatuses: ColumnStatus[] = ["NOT_STARTED", "IN_PROGRESS", "COMPLETED", "CLOSED"];
-const editableProjectStatuses: ProjectStatus[] = ["NOT_STARTED", "IN_PROGRESS", "LAUNCHED", "COMPLETED", "CLOSED"];
 /**
  * 项目状态流转矩阵（与服务端一致）：
  * 未启动 → 任意；进行中 → 不可回未启动；已上线 → 不可回未启动/进行中；已完成/已关闭 → 终态。
@@ -167,15 +166,6 @@ const workspaceEntityTabs = [
   { key: "value", label: "价值跟踪" },
 ] as const;
 type WorkspaceEntityTab = (typeof workspaceEntityTabs)[number]["key"];
-const goalStatusFilters = [
-  { key: "all", label: "全部" },
-  { key: "IN_PROGRESS", label: "进行中" },
-  { key: "NOT_STARTED", label: "未启动" },
-  { key: "COMPLETED", label: "已完成" },
-  { key: "CLOSED", label: "关闭" },
-] as const;
-type GoalStatusFilter = (typeof goalStatusFilters)[number]["key"];
-type GoalStatusKey = Exclude<GoalStatusFilter, "all">;
 const projectStatusFilters = [
   { key: "all", label: "全部" },
   { key: "IN_PROGRESS", label: "进行中" },
@@ -209,20 +199,6 @@ const valueJudgementFilterOptions = [
   { value: "已达预期", label: "已达预期" },
   { value: "未达预期", label: "未达预期" },
 ];
-const goalCardStatusLabel: Record<ProjectStatus, string> = {
-  NOT_STARTED: "未启动",
-  IN_PROGRESS: "进行中",
-  LAUNCHED: "已上线",
-  COMPLETED: "完成",
-  CLOSED: "关闭",
-};
-const goalCardStatusClass: Record<ProjectStatus, string> = {
-  NOT_STARTED: "bg-[#F5F5F5] text-[#777777]",
-  IN_PROGRESS: "bg-[#E8F2FF] text-[#3069F9]",
-  LAUNCHED: "bg-[#E8FFEA] text-[#00B42A]",
-  COMPLETED: "bg-[#E8FFEA] text-[#00B42A]",
-  CLOSED: "bg-[#FFECE8] text-[#F53F3F]",
-};
 const valueOverviewCardColumns = [
   { key: "待观测", label: "待观测", tone: "default" as const },
   { key: "观测中", label: "观测中", tone: "primary" as const },
@@ -242,16 +218,6 @@ const projectListGridClass =
 // 项目列表与需求列表列宽对齐：名称列 minmax(140px,1.2fr)、所属目标/项目列 minmax(100px,0.8fr)，其余固定列一致
 const projectTreeRowClass =
   "grid grid-cols-[minmax(140px,1.2fr)_minmax(100px,0.8fr)_100px_80px_72px_88px_160px_96px_96px_100px] gap-6 px-4";
-const goalListRowClass =
-  "grid grid-cols-[minmax(160px,1.1fr)_72px_48px_minmax(160px,1.2fr)_minmax(180px,1.3fr)_72px_96px_96px_88px] gap-6";
-const goalStickyNameShadow =
-  "after:pointer-events-none after:absolute after:top-0 after:right-0 after:h-full after:w-8 after:translate-x-full after:content-[''] after:shadow-[inset_10px_0_8px_-8px_rgba(0,0,0,0.15)]";
-const goalStickyActionShadow =
-  "before:pointer-events-none before:absolute before:top-0 before:left-0 before:h-full before:w-8 before:-translate-x-full before:content-[''] before:shadow-[inset_-10px_0_8px_-8px_rgba(0,0,0,0.15)]";
-const goalStickyNameClass =
-  "sticky left-0 z-10 self-stretch overflow-visible bg-white pl-4 -my-3 py-3";
-const goalStickyActionClass =
-  "sticky right-0 z-10 self-stretch overflow-visible bg-white pr-4 -my-3 py-3";
 const valueListRowClass =
   "grid grid-cols-[minmax(140px,1.2fr)_72px_88px_88px_minmax(140px,1.2fr)_minmax(100px,1fr)_72px_72px_72px_96px_96px] gap-6";
 const taskListRowClass =
@@ -285,150 +251,6 @@ function valueJudgementTagClass(value: string | null | undefined) {
   return "";
 }
 
-type MemberOption = Props["data"]["memberOptions"][number];
-type MemberPickerOption = MemberOption & { label: string };
-
-function memberBelongsToDepartment(
-  member: MemberOption,
-  departmentTab: string,
-  teamDepartmentMap: Map<string, string>,
-) {
-  if (member.departmentOrgNodeId) {
-    return member.departmentOrgNodeId === departmentTab;
-  }
-  return Boolean(member.teamOrgNodeId && teamDepartmentMap.get(member.teamOrgNodeId) === departmentTab);
-}
-
-function buildMemberPickerOptions(members: MemberOption[]): MemberPickerOption[] {
-  return members.map((member) => ({
-    ...member,
-    label: member.teamName ? `${member.name} · ${member.teamName}` : member.name,
-  }));
-}
-
-function resolveMemberOptionsForForm(
-  allMembers: MemberOption[],
-  departmentTab: string,
-  teamDepartmentMap: Map<string, string>,
-  currentOwnerId?: string | null,
-) {
-  // 新建/编辑的负责人候选只含在职人员；当前负责人即使是离职人员也保留显示（下方逻辑兜底）
-  const filtered = allMembers.filter((member) =>
-    !member.isResigned && memberBelongsToDepartment(member, departmentTab, teamDepartmentMap));
-  if (currentOwnerId && !filtered.some((member) => member.id === currentOwnerId)) {
-    const current = allMembers.find((member) => member.id === currentOwnerId);
-    if (current) {
-      return buildMemberPickerOptions([...filtered, current]);
-    }
-  }
-  return buildMemberPickerOptions(filtered);
-}
-
-function resolveDefaultOwnerId(memberOptions: MemberPickerOption[], ...preferredOwnerIds: Array<string | null | undefined>) {
-  for (const preferredOwnerId of preferredOwnerIds) {
-    if (preferredOwnerId && memberOptions.some((member) => member.id === preferredOwnerId)) {
-      return preferredOwnerId;
-    }
-  }
-  return memberOptions[0]?.id ?? "";
-}
-
-function Dialog({
-  open,
-  onClose,
-  title,
-  children,
-  stickyLayout = false,
-  size = "lg",
-}: {
-  open: boolean;
-  onClose: () => void;
-  title: string;
-  children: React.ReactNode;
-  stickyLayout?: boolean;
-  /** sm=紧凑确认框；lg=表单等大内容（默认） */
-  size?: "sm" | "lg";
-}) {
-  if (!open) return null;
-
-  return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center p-4">
-      <div className="absolute inset-0 bg-black/40" onClick={onClose} />
-      <div
-        className={`relative w-full ${size === "sm" ? "max-w-md" : "max-w-2xl"} rounded-2xl border border-border bg-card shadow-xl ${
-          stickyLayout
-            ? "grid h-[min(90vh,max-content)] max-h-[90vh] grid-rows-[auto_minmax(0,1fr)] overflow-hidden"
-            : "max-h-[90vh] overflow-y-auto"
-        }`}
-      >
-        <div
-          className={`flex shrink-0 items-center justify-between ${
-            stickyLayout
-              ? "px-6 py-4"
-              : size === "sm"
-                ? "sticky top-0 z-10 rounded-t-2xl bg-card px-5 pt-5 pb-2"
-                : "sticky top-0 z-10 rounded-t-2xl bg-card px-6 pt-6 pb-5"
-          }`}
-        >
-          <h2 className={size === "sm" ? "text-base font-semibold" : "text-lg font-semibold"}>{title}</h2>
-          <button onClick={onClose} className="flex h-8 w-8 items-center justify-center rounded-lg hover:bg-muted">
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-        {stickyLayout ? (
-          <div className="min-h-0 overflow-hidden pl-6 pr-2 pb-6 pt-4">{children}</div>
-        ) : (
-          <div className={size === "sm" ? "" : "px-6 pb-6"}>{children}</div>
-        )}
-      </div>
-    </div>
-  );
-}
-
-function matchesFuzzySearch(text: string, query: string) {
-  const normalizedQuery = query.trim().toLowerCase();
-  if (!normalizedQuery) return true;
-  return text.toLowerCase().includes(normalizedQuery);
-}
-
-type OperationLogItem = Props["data"]["operationLogs"][number];
-
-function OperationLogDialog({
-  logs,
-  targetTitle,
-  onClose,
-}: {
-  logs: OperationLogItem[];
-  targetTitle: string;
-  onClose: () => void;
-}) {
-  return (
-    <Dialog open onClose={onClose} title={`操作日志：${targetTitle}`}>
-      {logs.length ? (
-        <div className="overflow-hidden rounded-xl border border-border">
-          <div className="grid grid-cols-[0.8fr_0.7fr_1fr_2fr] gap-3 border-b border-border bg-muted/30 px-4 py-2.5 text-xs text-muted-foreground">
-            <div>操作人</div>
-            <div>操作内容</div>
-            <div>时间</div>
-            <div>操作备注</div>
-          </div>
-          <div className="divide-y divide-border">
-            {logs.map((log) => (
-              <div key={log.id} className="grid grid-cols-[0.8fr_0.7fr_1fr_2fr] gap-3 px-4 py-3 text-sm">
-                <div className="text-muted-foreground">{log.operator}</div>
-                <div className="text-muted-foreground">{log.action}</div>
-                <div className="text-muted-foreground">{formatDateTimeLabel(log.createdAt)}</div>
-                <div className="whitespace-pre-wrap break-words text-foreground">{log.remark || "—"}</div>
-              </div>
-            ))}
-          </div>
-        </div>
-      ) : (
-        <div className="py-10 text-center text-sm text-muted-foreground">暂无操作日志</div>
-      )}
-    </Dialog>
-  );
-}
 
 function BoardSearchBar({
   title,
@@ -481,36 +303,12 @@ function BoardSearchBar({
   );
 }
 
-function renderRequiredLabel(label: string) {
-  const trimmedLabel = label.trimEnd();
-  if (!trimmedLabel.endsWith("*")) return label;
-  return <>{trimmedLabel.slice(0, -1).trimEnd()} <span className="text-destructive">*</span></>;
-}
-
-function FormRow({ label, children, align = "start", labelClassName }: { label: string; children: React.ReactNode; align?: "start" | "center"; labelClassName?: string }) {
-  const alignmentClass = labelClassName ?? (align === "center" ? "self-center" : "pt-3");
-  return (
-    <div className="grid grid-cols-[140px_minmax(0,1fr)] gap-4">
-      <label className={`text-sm font-medium ${alignmentClass}`}>{renderRequiredLabel(label)}</label>
-      <div>{children}</div>
-    </div>
-  );
-}
 
 /** 需求弹窗改版（设计稿）：两列等宽行，列间距 16px */
 function FieldRow({ children }: { children: React.ReactNode }) {
   return <div className="flex gap-4">{children}</div>;
 }
 
-/** 规划周期可选项：去年至明年各季度（格式 yyyy-Qn，与库 Select 搭配替代自建 QuarterSelect）。模块级常量，跨年刷新后自动更新 */
-function buildQuarterOptions(): Array<{ value: string; label: string }> {
-  const year = new Date().getFullYear();
-  return [year - 1, year, year + 1].flatMap((optionYear) =>
-    [1, 2, 3, 4].map((quarter) => ({ value: `${optionYear}-Q${quarter}`, label: `${optionYear} Q${quarter}` })),
-  );
-}
-
-const quarterOptions = buildQuarterOptions();
 
 /** 表单日期选择：库 DatePicker + 隐藏域，随选随写 yyyy-MM-dd 供 server action 提交 */
 function FormDatePicker({ name, defaultDate }: { name: string; defaultDate?: Date | string | null }) {
@@ -548,54 +346,6 @@ function FieldCell({
       </span>
       <div className="min-w-0">{children}</div>
     </div>
-  );
-}
-
-const stickyDialogFormClassName = "grid h-full min-h-0 grid-rows-[minmax(0,1fr)_auto] overflow-hidden";
-
-function StickyFormScroll({ children }: { children: React.ReactNode }) {
-  return (
-    <div className="min-h-0 overflow-y-auto pr-4 [scrollbar-gutter:stable]">
-      <div className="space-y-4">{children}</div>
-    </div>
-  );
-}
-
-function StickyFormFooter({ children }: { children: React.ReactNode }) {
-  return (
-    <div className="space-y-3 bg-card pr-4 pt-4">{children}</div>
-  );
-}
-
-function MemberPicker({
-  name,
-  options,
-  defaultValue,
-}: {
-  name: string;
-  options: Array<{ id: string; label: string }>;
-  defaultValue: string;
-}) {
-  const [selectedId, setSelectedId] = useState(defaultValue);
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => setSelectedId(defaultValue), 0);
-    return () => window.clearTimeout(timer);
-  }, [defaultValue]);
-
-  return (
-    <>
-      <input type="hidden" name={name} value={selectedId} />
-      <RjSelect
-        allowSearch
-        clearable
-        options={options.map((option) => ({ value: option.id, label: option.label }))}
-        value={selectedId || null}
-        onChange={(next) => setSelectedId(String(next ?? ""))}
-        placeholder="搜索成员"
-        className="w-full"
-      />
-    </>
   );
 }
 
@@ -1037,40 +787,6 @@ function QuarterlyWorkForm({
         </>
       )}
     </form>
-  );
-}
-
-function validateSelectedProductGoalIds(formData: FormData) {
-  const productGoalIds = formData.getAll("productGoalIds").map((value) => String(value).trim()).filter(Boolean);
-  if (!productGoalIds.length) {
-    throw new Error("产品目标为必填项，请至少选择一个");
-  }
-}
-
-function ProductGoalMultiPicker({
-  options,
-  defaultSelectedIds = [],
-}: {
-  options: Array<{ id: string; title: string; year: number }>;
-  defaultSelectedIds?: string[];
-}) {
-  const [selectedIds, setSelectedIds] = useState<string[]>(defaultSelectedIds);
-
-  return (
-    <div className="space-y-2">
-      {selectedIds.map((goalId) => (
-        <input key={goalId} type="hidden" name="productGoalIds" value={goalId} />
-      ))}
-      <RjSelect
-        multiple
-        allowSearch
-        options={options.map((goal) => ({ value: goal.id, label: `${goal.year} · ${goal.title}` }))}
-        value={selectedIds}
-        onChange={(v) => setSelectedIds(Array.isArray(v) ? v.map(String) : [])}
-        placeholder="搜索产品目标"
-        className="w-full"
-      />
-    </div>
   );
 }
 
@@ -1740,16 +1456,6 @@ function formatTrackedAtLabel(value: Date | string | null | undefined) {
   }).format(date);
 }
 
-function formatDateTimeLabel(value: Date | string | null | undefined) {
-  if (!value) return "-";
-  const date = value instanceof Date ? value : new Date(value);
-  if (Number.isNaN(date.getTime())) return "-";
-  return new Intl.DateTimeFormat("zh-CN", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(date);
-}
 
 function toDateInputValue(value: Date | string | null | undefined) {
   if (!value) return "";
@@ -1835,93 +1541,6 @@ function formatTaskPeriodText(item: {
   return "—";
 }
 
-function ProductGoalCreateForm({
-  data,
-  departmentOrgNodeId,
-  memberOptions,
-  onClose,
-}: {
-  data: Props["data"];
-  departmentOrgNodeId: string;
-  memberOptions: MemberPickerOption[];
-  onClose: () => void;
-}) {
-  const yearOptions = useMemo(() => {
-    const currentYear = new Date().getFullYear();
-    return [currentYear, currentYear + 1, currentYear + 2];
-  }, []);
-  const [goalYear, setGoalYear] = useState(String(data.year));
-  const [goalStatus, setGoalStatus] = useState("NOT_STARTED");
-
-  return (
-    <form action={async (fd: FormData) => {
-      await runServerAction(() => createProductGoal(fd));
-      onClose();
-    }}>
-      <input type="hidden" name="departmentOrgNodeId" value={departmentOrgNodeId} />
-      <div className="space-y-4">
-        <FormRow label="产品目标名称 *" align="center">
-          <input
-            name="title"
-            required
-            placeholder="请输入产品目标名称"
-            className="h-10 w-full rounded-md border border-[#D9D9D9] bg-white px-3 text-sm transition-colors hover:border-[#3069F9] focus:border-[#3069F9] focus:outline-none"
-          />
-        </FormRow>
-        <FormRow label="负责人 *" align="center">
-          <MemberPicker
-            name="ownerId"
-            options={memberOptions}
-            defaultValue={resolveDefaultOwnerId(memberOptions, data.currentUserId)}
-          />
-        </FormRow>
-        <FormRow label="年份 *" align="center">
-          <input type="hidden" name="year" value={goalYear} />
-          <RjSelect
-            options={yearOptions.map((year) => ({ value: String(year), label: `${year} 年` }))}
-            value={goalYear}
-            onChange={(v) => setGoalYear(String(v ?? String(data.year)))}
-            className="w-full"
-          />
-        </FormRow>
-        <FormRow label="产品目标描述 *">
-          <RjTextarea
-            name="description"
-            required
-            rows={3}
-            placeholder="请输入产品目标描述"
-            className="w-full"
-          />
-        </FormRow>
-        <FormRow label="预期收益 *">
-          <RjTextarea
-            name="expectedOutcome"
-            required
-            rows={3}
-            placeholder="请输入预期收益"
-            className="w-full"
-          />
-        </FormRow>
-        <FormRow label="产品目标状态" align="center">
-          <input type="hidden" name="status" value={goalStatus} />
-          <RjSelect
-            options={editableProjectStatuses.map((option) => ({ value: option, label: projectTitleByStatus[option] }))}
-            value={goalStatus}
-            onChange={(v) => setGoalStatus(String(v ?? "NOT_STARTED"))}
-            className="w-full"
-          />
-        </FormRow>
-      </div>
-      <div className="mt-6 flex justify-end gap-3">
-        <Button type="button" variant="outlined" className="rounded-lg" onClick={onClose}>取消</Button>
-        <Button type="submit" className="rounded-lg">
-          <Plus className="h-4 w-4" />
-          创建
-        </Button>
-      </div>
-    </form>
-  );
-}
 
 function ValueTrackCreateForm({ data, defaultProjectId, onClose }: { data: Props["data"]; defaultProjectId?: string; onClose: () => void }) {
   const router = useRouter();
@@ -2441,137 +2060,6 @@ function ValueOverviewEditForm({
   );
 }
 
-function ProductGoalEditForm({
-  item,
-  departmentOrgNodeId,
-  memberOptions,
-  onClose,
-}: {
-  item: Props["data"]["productGoalColumns"][number]["items"][number];
-  departmentOrgNodeId: string;
-  memberOptions: MemberPickerOption[];
-  onClose: () => void;
-}) {
-  const [errorMessage, setErrorMessage] = useState("");
-  const yearOptions = useMemo(() => {
-    const currentYear = new Date().getFullYear();
-    return [currentYear, currentYear + 1, currentYear + 2];
-  }, []);
-  const [goalYear, setGoalYear] = useState(String(item.year));
-  const [goalStatus, setGoalStatus] = useState(item.status);
-
-  return (
-    <form
-      className={stickyDialogFormClassName}
-      onSubmit={async (event) => {
-      event.preventDefault();
-      const formData = new FormData(event.currentTarget);
-      try {
-        setErrorMessage("");
-        await runServerAction(() => updateProductGoal(formData));
-        onClose();
-      } catch (error) {
-        setErrorMessage(error instanceof Error ? error.message : "保存产品目标失败");
-      }
-    }}>
-      <input type="hidden" name="productGoalId" value={item.id} />
-      <input type="hidden" name="departmentOrgNodeId" value={departmentOrgNodeId} />
-      <StickyFormScroll>
-        <FormRow label="产品目标名称 *" align="center">
-          <input
-            name="title"
-            required
-            defaultValue={item.title}
-            className="h-10 w-full rounded-md border border-[#D9D9D9] bg-white px-3 text-sm transition-colors hover:border-[#3069F9] focus:border-[#3069F9] focus:outline-none"
-          />
-        </FormRow>
-        <FormRow label="负责人 *" align="center">
-          <MemberPicker
-            name="ownerId"
-            options={memberOptions}
-            defaultValue={resolveDefaultOwnerId(memberOptions, item.ownerId)}
-          />
-        </FormRow>
-        <FormRow label="年份 *" align="center">
-          <input type="hidden" name="year" value={goalYear} />
-          <RjSelect
-            options={yearOptions.map((year) => ({ value: String(year), label: `${year} 年` }))}
-            value={goalYear}
-            onChange={(v) => setGoalYear(String(v ?? String(item.year)))}
-            className="w-full"
-          />
-        </FormRow>
-        <FormRow label="产品目标描述 *">
-          <RjTextarea
-            name="description"
-            required
-            rows={3}
-            defaultValue={item.description ?? ""}
-            className="w-full"
-          />
-        </FormRow>
-        <FormRow label="预期收益 *">
-          <RjTextarea
-            name="expectedOutcome"
-            required
-            rows={3}
-            defaultValue={item.expectedOutcome ?? ""}
-            className="w-full"
-          />
-        </FormRow>
-        <FormRow label="产品目标状态" align="center">
-          <input type="hidden" name="status" value={goalStatus} />
-          <RjSelect
-            options={editableProjectStatuses.map((option) => ({ value: option, label: projectTitleByStatus[option] }))}
-            value={goalStatus}
-            onChange={(v) => setGoalStatus(String(v ?? item.status) as ProjectStatus)}
-            className="w-full"
-          />
-        </FormRow>
-      </StickyFormScroll>
-      <StickyFormFooter>
-        {errorMessage ? (
-          <div className="rounded-lg border border-destructive/20 bg-destructive/5 px-4 py-3 text-sm text-destructive">
-            {errorMessage}
-          </div>
-        ) : null}
-        <div className="flex justify-end gap-3">
-          <Button type="button" variant="outlined" className="rounded-lg" onClick={onClose}>取消</Button>
-          <Button type="submit" className="rounded-lg">
-            <Pencil className="h-4 w-4" />
-            保存
-          </Button>
-        </div>
-      </StickyFormFooter>
-    </form>
-  );
-}
-
-function ProductGoalDeleteForm({ item, onClose }: { item: Props["data"]["productGoalColumns"][number]["items"][number]; onClose: () => void }) {
-  return (
-    <form action={async (formData: FormData) => {
-      await runServerAction(() => deleteProductGoal(formData));
-      onClose();
-    }}>
-      <input type="hidden" name="productGoalId" value={item.id} />
-      <div className="space-y-4">
-        <p className="text-sm text-foreground">确定删除这个产品目标吗？</p>
-        <div className="rounded-lg bg-muted/30 px-4 py-3 text-sm text-muted-foreground">
-          产品目标：{item.title}
-          <br />
-          负责人：{item.owner}
-        </div>
-      </div>
-      <div className="mt-6 flex justify-end gap-3">
-        <Button type="button" variant="outlined" className="rounded-lg" onClick={onClose}>取消</Button>
-        <Button type="submit" className="rounded-lg">
-          <Trash2 className="h-4 w-4" />
-          删除
-        </Button>
-      </div>
-    </form>
-  );
-}
 
 function ValueTrackDeleteForm({ item, onClose }: { item: Props["data"]["valueTrackItems"][number]; onClose: () => void }) {
   const router = useRouter();
@@ -2737,42 +2225,10 @@ function projectTaskCardSurface(tone: TaskCardTone, unstartedClass: string) {
   return unstartedClass;
 }
 
-function EmptyProjectSection({
-  title,
-  description,
-  buttonLabel,
-  canCreate,
-  onCreate,
-}: {
-  title: string;
-  description: string;
-  buttonLabel: string;
-  canCreate: boolean;
-  onCreate: () => void;
-}) {
-  return (
-    <div className="flex min-h-[180px] flex-1 flex-col items-center justify-center gap-2">
-      <img src="/icons/empty-no-statistics.png" alt="" width={80} height={80} className="h-20 w-20" />
-      <div className="flex w-full flex-col items-center gap-1">
-        <div className="text-base font-medium leading-[30px] text-[#181818]">{title}</div>
-        <div className="text-center text-xs leading-[18px] text-[#777777]">{description}</div>
-      </div>
-      {canCreate ? (
-        <button
-          type="button"
-          onClick={onCreate}
-          className="h-8 rounded-md bg-[#0655FE] px-4 text-sm leading-[22px] text-white hover:opacity-90"
-        >
-          {buttonLabel}
-        </button>
-      ) : null}
-    </div>
-  );
-}
-
-const URL_IN_TEXT = /https?:\/\/[^\s<>"']+/g;
 
 /** 把正文里的 http(s) 链接渲染成可新窗口打开的链接，其余文字保持原样 */
+const URL_IN_TEXT = /https?:\/\/[^\s<>"']+/g;
+
 function LinkifiedText({ text }: { text: string }) {
   const nodes: ReactNode[] = [];
   let lastIndex = 0;
@@ -2959,30 +2415,6 @@ function splitIntoColumns<T>(items: T[], columnCount: number) {
   return columns;
 }
 
-function subscribeWorkspaceCardColumns(onChange: () => void) {
-  const xxlQuery = window.matchMedia("(min-width: 1440px)");
-  const xlQuery = window.matchMedia("(min-width: 1280px)");
-  const mdQuery = window.matchMedia("(min-width: 768px)");
-  xxlQuery.addEventListener("change", onChange);
-  xlQuery.addEventListener("change", onChange);
-  mdQuery.addEventListener("change", onChange);
-  return () => {
-    xxlQuery.removeEventListener("change", onChange);
-    xlQuery.removeEventListener("change", onChange);
-    mdQuery.removeEventListener("change", onChange);
-  };
-}
-
-function getWorkspaceCardColumnCount() {
-  if (window.matchMedia("(min-width: 1440px)").matches) return 4;
-  if (window.matchMedia("(min-width: 1280px)").matches) return 3;
-  if (window.matchMedia("(min-width: 768px)").matches) return 2;
-  return 1;
-}
-
-function useWorkspaceCardColumnCount() {
-  return useSyncExternalStore(subscribeWorkspaceCardColumns, getWorkspaceCardColumnCount, () => 3);
-}
 
 function TaskMasonryGrid({
   tasks,
@@ -3108,35 +2540,6 @@ function ProjectValueTrackCard({
 }
 
 const CREATE_MENU_WIDTH = 164;
-const CREATE_MENU_VIEWPORT_MARGIN = 16;
-const FILTER_MENU_MAX_WIDTH = 380;
-const FILTER_MENU_ITEM_X_PADDING = 28;
-const dropdownPanelEnterClass = "dropdown-panel-enter";
-const dropdownPanelEnterBodyClass = "dropdown-panel-enter-body";
-
-function measureFilterMenuWidth(labels: string[], minWidth: number) {
-  const maxAllowed = Math.min(
-    FILTER_MENU_MAX_WIDTH,
-    typeof window === "undefined" ? FILTER_MENU_MAX_WIDTH : window.innerWidth - CREATE_MENU_VIEWPORT_MARGIN * 2,
-  );
-  if (typeof document === "undefined") {
-    return Math.min(maxAllowed, Math.max(minWidth, CREATE_MENU_WIDTH));
-  }
-  const canvas = document.createElement("canvas");
-  const context = canvas.getContext("2d");
-  if (!context) {
-    return Math.min(maxAllowed, Math.max(minWidth, CREATE_MENU_WIDTH));
-  }
-  context.font = `14px ${getComputedStyle(document.body).fontFamily}`;
-  let contentWidth = 0;
-  for (const label of labels) {
-    contentWidth = Math.max(contentWidth, context.measureText(label).width);
-  }
-  return Math.min(maxAllowed, Math.max(minWidth, Math.ceil(contentWidth + FILTER_MENU_ITEM_X_PADDING)));
-}
-const CREATE_MENU_OFFSET_X = -16;
-const CREATE_MENU_OFFSET_Y = 4;
-
 function RequirementBreakdownList({
   title,
   items,
@@ -3762,20 +3165,6 @@ function ProjectTreeCollapse({
     >
       <div className={`min-h-0 transition-opacity duration-300 ease-[cubic-bezier(0.4,0,0.2,1)] ${settled ? "" : "overflow-hidden"} ${visible ? "opacity-100" : "opacity-0"}`}>{children}</div>
     </div>
-  );
-}
-
-function ListStatusTag({
-  label,
-  className,
-}: {
-  label: string;
-  className: string;
-}) {
-  return (
-    <span className={`inline-flex h-6 items-center whitespace-nowrap rounded px-2 text-xs leading-[18px] ${className}`}>
-      {label}
-    </span>
   );
 }
 
@@ -5364,180 +4753,6 @@ function ProjectTreeTable({
   );
 }
 
-function WorkspaceFilterSelect({
-  width,
-  value,
-  options,
-  placeholderMuted,
-  searchable,
-  searchPlaceholder,
-  plain,
-  onChange,
-}: {
-  width: 228 | 112 | 96;
-  value: string;
-  options: Array<{ value: string; label: string }>;
-  placeholderMuted?: boolean;
-  searchable?: boolean;
-  searchPlaceholder?: string;
-  plain?: boolean;
-  onChange: (value: string) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState("");
-  const [menuPosition, setMenuPosition] = useState<{ top: number; left: number; width: number } | null>(null);
-  const wrapperRef = useRef<HTMLDivElement>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
-  const searchInputRef = useRef<HTMLInputElement>(null);
-  const selectedOption = options.find((option) => option.value === value) ?? options[0] ?? null;
-  const isPlaceholder = Boolean(placeholderMuted && !value);
-  const filteredOptions = useMemo(() => {
-    if (!searchable) return options;
-    const normalizedQuery = query.trim().toLowerCase();
-    if (!normalizedQuery) return options;
-    return options.filter((option) => option.label.toLowerCase().includes(normalizedQuery));
-  }, [options, query, searchable]);
-
-  useLayoutEffect(() => {
-    if (!open) {
-      setMenuPosition(null);
-      setQuery("");
-      return;
-    }
-
-    const updatePosition = () => {
-      const anchor = wrapperRef.current;
-      if (!anchor) return;
-
-      const rect = anchor.getBoundingClientRect();
-      const minWidth = Math.max(rect.width, searchable ? 228 : 0);
-      const menuWidth = measureFilterMenuWidth(filteredOptions.map((option) => option.label), minWidth);
-      const maxLeft = window.innerWidth - CREATE_MENU_VIEWPORT_MARGIN - menuWidth;
-      const left = Math.max(CREATE_MENU_VIEWPORT_MARGIN, Math.min(rect.left, maxLeft));
-
-      setMenuPosition({
-        top: rect.bottom + CREATE_MENU_OFFSET_Y,
-        left,
-        width: menuWidth,
-      });
-    };
-
-    updatePosition();
-    window.addEventListener("resize", updatePosition);
-    window.addEventListener("scroll", updatePosition, true);
-    return () => {
-      window.removeEventListener("resize", updatePosition);
-      window.removeEventListener("scroll", updatePosition, true);
-    };
-  }, [filteredOptions, open, searchable]);
-
-  useEffect(() => {
-    if (!open || !searchable) return;
-    searchInputRef.current?.focus();
-  }, [open, searchable]);
-
-  useEffect(() => {
-    if (!open) return;
-
-    const handlePointerDown = (event: MouseEvent) => {
-      const target = event.target as Node;
-      if (wrapperRef.current?.contains(target) || menuRef.current?.contains(target)) return;
-      setOpen(false);
-    };
-    const handleEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
-    };
-
-    document.addEventListener("mousedown", handlePointerDown);
-    document.addEventListener("keydown", handleEscape);
-    return () => {
-      document.removeEventListener("mousedown", handlePointerDown);
-      document.removeEventListener("keydown", handleEscape);
-    };
-  }, [open]);
-
-  const menu = open && menuPosition ? (
-    <div
-      ref={menuRef}
-      role="listbox"
-      style={{ top: menuPosition.top, left: menuPosition.left, width: menuPosition.width }}
-      className={`fixed z-50 ${dropdownPanelEnterClass}`}
-    >
-      <div
-        className={`${dropdownPanelEnterBodyClass} flex flex-col rounded-lg bg-white p-1.5 shadow-[0_6px_16px_rgba(0,0,0,0.12)] ${
-          searchable ? "max-h-80" : "max-h-64"
-        }`}
-      >
-      {searchable ? (
-        <div className="mb-0.5 flex h-8 shrink-0 items-center gap-2 rounded-md bg-[#F5F7F9] px-2">
-          <Search className="h-3.5 w-3.5 shrink-0 text-[#777777]" />
-          <input
-            ref={searchInputRef}
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder={searchPlaceholder ?? "搜索"}
-            className="min-w-0 flex-1 bg-transparent text-sm leading-[22px] text-[#181818] outline-none placeholder:text-[#BDBDBD]"
-          />
-        </div>
-      ) : null}
-      <div className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
-        {filteredOptions.length ? (
-          filteredOptions.map((option) => {
-            const active = option.value === value;
-            return (
-              <button
-                key={option.value || "__empty"}
-                type="button"
-                role="option"
-                aria-selected={active}
-                onClick={() => {
-                  onChange(option.value);
-                  setOpen(false);
-                }}
-                className={`flex h-8 min-h-8 w-full shrink-0 items-center overflow-hidden rounded-md px-2 py-0 text-left text-sm leading-[22px] hover:bg-[#F5F5F5] ${
-                  active ? "bg-[#F5F5F5] text-[#181818]" : "bg-transparent text-[#181818]"
-                }`}
-              >
-                <span className="truncate">{option.label}</span>
-              </button>
-            );
-          })
-        ) : (
-          <div className="flex h-8 shrink-0 items-center px-2 text-sm leading-[22px] text-[#777777]">未找到匹配项</div>
-        )}
-      </div>
-      </div>
-    </div>
-  ) : null;
-
-  return (
-    <div
-      ref={wrapperRef}
-      className={`relative h-8 ${width === 228 ? "w-[228px]" : width === 96 ? "w-[96px]" : "w-[112px]"}`}
-    >
-      <button
-        type="button"
-        aria-expanded={open}
-        aria-haspopup="listbox"
-        onClick={() => setOpen((current) => !current)}
-        className={`flex h-8 w-full items-center rounded-md text-left text-sm outline-none ${
-          plain
-            ? `bg-[#F5F7F9] px-2 pr-7 ${value ? "text-[#181818]" : "text-[#777777]"}`
-            : `border border-[#F0F0F0] bg-[#FAFAFA] pl-3 pr-9 ${isPlaceholder ? "text-[#777777]" : "text-[#181818]"}`
-        }`}
-      >
-        <span className="truncate">{selectedOption?.label ?? ""}</span>
-      </button>
-      <ChevronDown
-        className={`pointer-events-none absolute top-1/2 h-4 w-4 -translate-y-1/2 text-[#4B4B4B] transition-transform duration-200 ${
-          plain ? "right-2" : "right-3"
-        } ${open ? "rotate-180" : ""}`}
-      />
-      {menu && typeof document !== "undefined" ? createPortal(menu, document.body) : null}
-    </div>
-  );
-}
-
 function GoalNavCard({
   goal,
   active,
@@ -5612,168 +4827,6 @@ function GoalNavCard({
   );
 }
 
-function GoalCardGrid({ children }: { children: ReactNode }) {
-  const columnCount = useWorkspaceCardColumnCount();
-  return (
-    <div
-      className="grid gap-4 py-4"
-      style={{ gridTemplateColumns: `repeat(${columnCount}, minmax(0, 1fr))` }}
-    >
-      {children}
-    </div>
-  );
-}
-
-function GoalHomeCard({
-  goal,
-  canEdit,
-  onEdit,
-  onDelete,
-}: {
-  goal: Props["data"]["productGoalColumns"][number]["items"][number];
-  canEdit: boolean;
-  onEdit: () => void;
-  onDelete: () => void;
-}) {
-  const outcome = goal.expectedOutcome?.trim() || "—";
-
-  return (
-    <article className="flex min-h-[225px] flex-col rounded-2xl bg-white p-4">
-      <div className="flex items-start justify-between gap-2">
-        <h3 className="min-w-0 flex-1 truncate text-base font-medium leading-6 text-[#181818]">{goal.title}</h3>
-        {canEdit ? (
-          <div className="flex h-6 shrink-0 items-center gap-2">
-            <button
-              type="button"
-              onClick={onEdit}
-              className="group flex h-6 w-6 shrink-0 items-center justify-center rounded-[4px] bg-[#FAFAFA] hover:bg-[#E8F2FF]"
-              aria-label={`编辑${goal.title}`}
-            >
-              <img src="/icons/edit-outlined.png" alt="" width={16} height={16} className="h-4 w-4 group-hover:hidden" />
-              <img src="/icons/edit-outlined-blue.png" alt="" width={16} height={16} className="hidden h-4 w-4 group-hover:block" />
-            </button>
-            <button
-              type="button"
-              onClick={onDelete}
-              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[4px] bg-[#FAFAFA] hover:bg-[#FFECE8]"
-              aria-label={`删除${goal.title}`}
-            >
-              <img src="/icons/delete-outlined.png" alt="" width={16} height={16} className="h-4 w-4" />
-            </button>
-          </div>
-        ) : null}
-      </div>
-      <span className={`mt-3 inline-flex h-5 w-fit items-center rounded-sm px-2 text-xs leading-[18px] ${goalCardStatusClass[goal.status]}`}>
-        {goalCardStatusLabel[goal.status]}
-      </span>
-      <div className="mt-3 flex items-center gap-4">
-        <div className="flex items-center gap-1">
-          <span className="flex h-4 w-4 items-center justify-center rounded-full bg-[#0655FE] text-[8px] font-medium leading-[10px] text-white">
-            {goal.owner.slice(0, 1)}
-          </span>
-          <span className="text-xs font-medium leading-[18px] text-[#777777]">{goal.owner}</span>
-        </div>
-        <div className="flex items-center gap-1">
-          <img src="/icons/project-period.png" alt="" width={16} height={16} className="h-4 w-4" />
-          <span className="text-xs font-medium leading-[18px] text-[#777777]">{goal.year}</span>
-        </div>
-      </div>
-      <div className="mt-[15px] min-h-0 flex-1">
-        <div className="text-sm leading-[22px] text-[#181818]">预期收益</div>
-        <p className="mt-1 line-clamp-3 text-sm leading-[22px] text-[#4B4B4B]">{outcome}</p>
-      </div>
-    </article>
-  );
-}
-
-function GoalListTable({
-  goals,
-  canManage,
-  onEdit,
-  onDelete,
-}: {
-  goals: Props["data"]["productGoalColumns"][number]["items"][number][];
-  canManage: boolean;
-  onEdit: (goal: Props["data"]["productGoalColumns"][number]["items"][number]) => void;
-  onDelete: (goal: Props["data"]["productGoalColumns"][number]["items"][number]) => void;
-}) {
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const [pingLeft, setPingLeft] = useState(false);
-  const [pingRight, setPingRight] = useState(false);
-
-  useEffect(() => {
-    const el = scrollRef.current;
-    if (!el) return;
-    const update = () => {
-      const maxScroll = el.scrollWidth - el.clientWidth;
-      setPingLeft(el.scrollLeft > 1);
-      setPingRight(maxScroll > 1 && el.scrollLeft < maxScroll - 1);
-    };
-    update();
-    el.addEventListener("scroll", update, { passive: true });
-    const observer = new ResizeObserver(update);
-    observer.observe(el);
-    return () => {
-      el.removeEventListener("scroll", update);
-      observer.disconnect();
-    };
-  }, [goals.length]);
-
-  return (
-    <div ref={scrollRef} className="h-full min-h-0 overflow-auto rounded-2xl bg-white">
-      <div className={`${goalListRowClass} sticky top-0 z-20 h-11 min-w-[1244px] items-center border-b border-[#F0F0F0] bg-white text-sm leading-[22px] text-[#4B4B4B]`}>
-        <div className={`sticky left-0 top-0 z-30 flex h-11 items-center overflow-visible border-b border-[#F0F0F0] bg-white pl-4 ${pingLeft ? goalStickyNameShadow : ""}`}>目标</div>
-        <div>负责人</div>
-        <div>年份</div>
-        <div>产品目标描述</div>
-        <div>预期收益</div>
-        <div>状态</div>
-        <div>创建时间</div>
-        <div>完成时间</div>
-        <div className={`sticky right-0 top-0 z-30 flex h-11 items-center justify-end overflow-visible border-b border-[#F0F0F0] bg-white pr-4 text-right ${pingRight ? goalStickyActionShadow : ""}`}>操作</div>
-      </div>
-      <div className="min-w-[1244px]">
-        {goals.map((goal) => (
-          <div key={goal.id} className={`${goalListRowClass} items-start border-b border-[#F2F3F5] bg-white py-3`}>
-            <div className={`break-words text-sm font-medium leading-[22px] text-[#181818] ${goalStickyNameClass} ${pingLeft ? goalStickyNameShadow : ""}`}>{goal.title}</div>
-            <div className="text-sm leading-[22px] text-[#4B4B4B]">{goal.owner}</div>
-            <div className="text-sm leading-[22px] text-[#4B4B4B]">{goal.year}</div>
-            <div className="whitespace-pre-wrap break-words text-sm leading-[22px] text-[#4B4B4B]">{goal.description?.trim() || "-"}</div>
-            <div className="whitespace-pre-wrap break-words text-sm leading-[22px] text-[#4B4B4B]">{goal.expectedOutcome?.trim() || "-"}</div>
-            <div>
-              <ListStatusTag label={projectTitleByStatus[goal.status]} className={projectStatusTagClass[goal.status]} />
-            </div>
-            <div className="text-sm leading-[22px] text-[#4B4B4B]">{formatDateTimeLabel(goal.createdAt)}</div>
-            <div className="text-sm leading-[22px] text-[#4B4B4B]">{formatDateTimeLabel(goal.completedAt)}</div>
-            <div className={`flex items-center justify-end gap-3 ${goalStickyActionClass} ${pingRight ? goalStickyActionShadow : ""}`}>
-              {canManage ? (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => onEdit(goal)}
-                    className="group flex h-[26px] w-[26px] items-center justify-center rounded hover:bg-[#E8F2FF]"
-                    aria-label={`编辑${goal.title}`}
-                  >
-                    <img src="/icons/edit-outlined.png" alt="" width={16} height={16} className="h-4 w-4 group-hover:hidden" />
-                    <img src="/icons/edit-outlined-blue.png" alt="" width={16} height={16} className="hidden h-4 w-4 group-hover:block" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onDelete(goal)}
-                    className="flex h-[26px] w-[26px] items-center justify-center rounded hover:bg-[#FFECE8]"
-                    aria-label={`删除${goal.title}`}
-                  >
-                    <img src="/icons/delete-outlined.png" alt="" width={16} height={16} className="h-4 w-4" />
-                  </button>
-                </>
-              ) : null}
-            </div>
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
 
 function ValueListTable({
   projects,
@@ -6190,79 +5243,8 @@ function TaskListTable({
   );
 }
 
-function WorkspaceStatusTabs({
-  value,
-  onChange,
-  items = workspaceStatusTabs,
-}: {
-  value: string;
-  onChange: (status: string) => void;
-  items?: ReadonlyArray<{ key: string; label: string }>;
-}) {
-  const listRef = useRef<HTMLDivElement>(null);
-  const [activeKey, setActiveKey] = useState(value);
-  const [slider, setSlider] = useState({ left: 0, width: 0 });
-  const [enableTransition, setEnableTransition] = useState(false);
-
-  useEffect(() => {
-    setActiveKey(value);
-  }, [value]);
-
-  useLayoutEffect(() => {
-    const list = listRef.current;
-    if (!list) return;
-
-    const updateSlider = () => {
-      const index = items.findIndex((tab) => tab.key === activeKey);
-      const tab = list.querySelectorAll("button")[index];
-      if (!(tab instanceof HTMLElement)) return;
-      setSlider({ left: tab.offsetLeft, width: tab.offsetWidth });
-    };
-
-    updateSlider();
-    const frame = window.requestAnimationFrame(() => setEnableTransition(true));
-    const observer = new ResizeObserver(updateSlider);
-    observer.observe(list);
-    return () => {
-      window.cancelAnimationFrame(frame);
-      observer.disconnect();
-    };
-  }, [activeKey, items]);
-
-  return (
-    <div ref={listRef} className="relative flex h-full items-center gap-6">
-      <span
-        aria-hidden
-        className={`pointer-events-none absolute bottom-0 h-0.5 bg-[#3069F9] ${
-          enableTransition ? "transition-[left,width] duration-200 ease-in-out" : ""
-        }`}
-        style={{ left: slider.left, width: slider.width }}
-      />
-      {items.map((tabItem) => {
-        const active = activeKey === tabItem.key;
-        return (
-          <button
-            key={tabItem.key}
-            type="button"
-            onClick={() => {
-              setActiveKey(tabItem.key);
-              onChange(tabItem.key);
-            }}
-            className={`relative flex h-full items-center text-sm transition-colors duration-200 ${
-              active ? "font-medium text-[#3069F9]" : "text-[#181818]"
-            }`}
-          >
-            {tabItem.label}
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
 function QuarterlyWorkShell({
   data,
-  canCreateGoal,
   canCreateProject,
   canCreateTask,
   canCreateValueTrack,
@@ -6272,13 +5254,10 @@ function QuarterlyWorkShell({
   onUpdateFilters,
   onUpdateStatusFilters,
   onReleaseDetail,
-  onCreateGoal,
   onCreateProject,
   onCreateTask,
   onCreateValueTrack,
   onBackfill,
-  onEditGoal,
-  onDeleteGoal,
   onViewProjectDetail,
   onEditProject,
   onDeleteProject,
@@ -6292,7 +5271,6 @@ function QuarterlyWorkShell({
   onViewTrack,
 }: {
   data: Props["data"];
-  canCreateGoal: boolean;
   canCreateProject: boolean;
   canCreateTask: boolean;
   canCreateValueTrack: boolean;
@@ -6303,13 +5281,10 @@ function QuarterlyWorkShell({
   onUpdateStatusFilters: (statuses: readonly string[]) => void;
   /** 通知详情路由下切换目标/项目/需求/价值跟踪：回到完整列表 */
   onReleaseDetail?: (panel: WorkspaceEntityTab) => void;
-  onCreateGoal: () => void;
   onCreateProject: (status: ProjectStatus) => void;
   onCreateTask: (projectId?: string) => void;
   onCreateValueTrack: (projectId?: string) => void;
   onBackfill: (project: ProjectWorkspaceItem) => void;
-  onEditGoal: (item: Props["data"]["productGoalColumns"][number]["items"][number]) => void;
-  onDeleteGoal: (item: Props["data"]["productGoalColumns"][number]["items"][number]) => void;
   onViewProjectDetail: (item: ProjectWorkspaceItem) => void;
   onEditProject: (item: ProjectWorkspaceItem) => void;
   onDeleteProject: (item: ProjectWorkspaceItem) => void;
@@ -6324,8 +5299,12 @@ function QuarterlyWorkShell({
 }) {
   const activeGoalId = data.workspaceFilters.goalId ?? "all";
   const [expandedGoalId, setExpandedGoalId] = useState(activeGoalId);
-  const [entityTab, setEntityTab] = useState<WorkspaceEntityTab>(data.workspaceFilters.panel ?? "project");
-  const [goalStatusFilter, setGoalStatusFilter] = useState<GoalStatusKey[]>([]);
+  // 目标 tab 已拆到「目标规划」菜单；误带 panel=goal/plan 时回落项目 tab（page.tsx 另有重定向兜底）
+  const [entityTab, setEntityTab] = useState<WorkspaceEntityTab>(
+    data.workspaceFilters.panel && data.workspaceFilters.panel !== "goal" && data.workspaceFilters.panel !== "plan"
+      ? data.workspaceFilters.panel
+      : "project",
+  );
   const activeView = data.workspaceFilters.view === "list" ? "list" : "card";
   const [viewMode, setViewMode] = useState<"card" | "list">(activeView);
   const activeProjectPanel = data.workspaceFilters.projectPanel;
@@ -6339,11 +5318,10 @@ function QuarterlyWorkShell({
   }, [routerStatuses]);
   const activeStatuses = activeStatusesState;
   const activeStatus = activeStatuses.length > 0 ? activeStatuses[0] : "all";
-  const isGoalHome = entityTab === "goal";
   const isProjectHome = entityTab === "project";
   const isTaskHome = entityTab === "task";
   const isValueHome = entityTab === "value";
-  const bleedCardList = (isGoalHome || isTaskHome) && activeView === "card";
+  const bleedCardList = isTaskHome && activeView === "card";
   const [taskStatusFilter, setTaskStatusFilter] = useState<TaskStatusKey[]>([]);
   const [needsDevOnly, setNeedsDevOnly] = useState(false);
   const [valueStatusFilter, setValueStatusFilter] = useState<ValueStatusKey[]>([]);
@@ -6456,41 +5434,6 @@ function QuarterlyWorkShell({
       }),
     [data.valueWorkspaceItems, valueJudgementFilter, valueStatusFilter],
   );
-  const goalItems = useMemo(
-    () => data.productGoalColumns.flatMap((column) => column.items),
-    [data.productGoalColumns],
-  );
-  const goalCounts = useMemo(() => {
-    const counts: Record<GoalStatusFilter, number> = {
-      all: goalItems.length,
-      IN_PROGRESS: 0,
-      NOT_STARTED: 0,
-      COMPLETED: 0,
-      CLOSED: 0,
-    };
-    for (const goal of goalItems) {
-      if (goal.status in counts) {
-        counts[goal.status as Exclude<GoalStatusFilter, "all">] += 1;
-      }
-    }
-    return counts;
-  }, [goalItems]);
-  const visibleGoals = useMemo(() => {
-    const query = data.workspaceFilters.query?.trim().toLowerCase() ?? "";
-    const ownerId = data.workspaceFilters.ownerId;
-    const teamId = data.workspaceFilters.teamId && data.workspaceFilters.teamId !== "all" ? data.workspaceFilters.teamId : null;
-    const orgNodeId = data.workspaceFilters.orgNodeId ?? null;
-    return goalItems.filter((goal) => {
-      if (goalStatusFilter.length > 0 && !goalStatusFilter.includes(goal.status as GoalStatusKey)) return false;
-      if (orgNodeId && goal.departmentOrgNodeId !== orgNodeId && goal.teamOrgNodeId !== orgNodeId) return false;
-      if (teamId && goal.teamOrgNodeId !== teamId) return false;
-      if (ownerId && goal.ownerId !== ownerId) return false;
-      if (!query) return true;
-      return goal.title.toLowerCase().includes(query)
-        || (goal.expectedOutcome ?? "").toLowerCase().includes(query)
-        || (goal.description ?? "").toLowerCase().includes(query);
-    });
-  }, [data.workspaceFilters.ownerId, data.workspaceFilters.query, data.workspaceFilters.teamId, data.workspaceFilters.orgNodeId, goalItems, goalStatusFilter]);
 
   useEffect(() => {
     setExpandedGoalId(activeGoalId);
@@ -6508,10 +5451,6 @@ function QuarterlyWorkShell({
     const onKeyDown = (event: KeyboardEvent) => {
       if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "k") return;
       event.preventDefault();
-      if (isGoalHome) {
-        if (canCreateGoal) onCreateGoal();
-        return;
-      }
       if (isTaskHome) {
         if (canCreateTask) onCreateTask(activeProjectId || undefined);
         return;
@@ -6521,15 +5460,15 @@ function QuarterlyWorkShell({
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  }, [activeProjectId, canCreateGoal, canCreateProject, canCreateTask, isGoalHome, isTaskHome, isValueHome, onCreateGoal, onCreateProject, onCreateTask]);
+  }, [activeProjectId, canCreateProject, canCreateTask, isTaskHome, isValueHome, onCreateProject, onCreateTask]);
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-[#F5F7F9]">
       <header className="shrink-0 bg-white px-4 pt-4">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0 flex-1">
-            <h1 className="text-2xl font-semibold leading-[36px] tracking-tight text-[#181818]">产品管理</h1>
-            <p className="mt-2 text-sm leading-[22px] text-[#777777]">以产品目标为核心管理年度目标、关联项目、项目需求与上线后价值跟踪，每周更新进展，延期自动预警</p>
+            <h1 className="text-2xl font-semibold leading-[36px] tracking-tight text-[#181818]">项目需求</h1>
+            <p className="mt-2 text-sm leading-[22px] text-[#777777]">管理关联项目、项目需求与上线后价值跟踪，每周更新进展，延期自动预警</p>
           </div>
           <Button variant="ghost" size="sm" className="h-6 shrink-0 rounded px-2 text-sm text-[#181818]" onClick={onOpenOperationLogs}>
             <img src="/icons/operation-log.png" alt="" width={14} height={14} className="h-3.5 w-3.5" />
@@ -6597,7 +5536,7 @@ function QuarterlyWorkShell({
         <div className="mt-2 flex h-12 items-center justify-between gap-6">
           <WorkspaceStatusTabs
             value={entityTab}
-            items={workspaceEntityTabs}
+            items={workspaceEntityTabs.filter((tab) => tab.key !== "goal")}
             onChange={(value) => {
               const nextTab = value as WorkspaceEntityTab;
               if (onReleaseDetail) {
@@ -6642,12 +5581,6 @@ function QuarterlyWorkShell({
                   : visibleTasks.reduce((sum, task) => sum + (task.workloadPersonDay ?? 0), 0)) * 10) / 10)} 人天</span>
               </span>
             ) : null}
-            {isGoalHome || isProjectHome || isTaskHome || isValueHome ? null : (
-              <WorkspaceStatusTabs
-                value={activeStatus}
-                onChange={(status) => onUpdateFilters({ status: status === "all" ? null : status })}
-              />
-            )}
             <div className="relative inline-grid h-8 grid-cols-2 rounded-[6px] bg-[#F5F5F5] p-1">
               <span
                 aria-hidden
@@ -6782,24 +5715,7 @@ function QuarterlyWorkShell({
                 />
               </div>
             ) : null}
-            {isGoalHome ? (
-              canCreateGoal ? (
-                <button
-                  type="button"
-                  onClick={onCreateGoal}
-                  className="mt-8 flex h-10 w-full shrink-0 items-center justify-between rounded-lg border border-[#D9D9D9] bg-white px-2.5 shadow-[0px_2px_4px_0px_rgba(48,105,249,0.04)] hover:bg-[#FAFAFA]"
-                >
-                  <span className="inline-flex items-center gap-2">
-                    <img src="/icons/add-project.png" alt="" width={16} height={16} className="h-4 w-4" />
-                    <span className="text-sm text-[rgba(0,0,0,0.85)]">新建目标</span>
-                  </span>
-                  <span className="inline-flex items-center gap-1">
-                    <kbd className="flex h-5 w-5 items-center justify-center rounded bg-[#F5F6F7] text-[11px] text-black/25">⌘</kbd>
-                    <kbd className="flex h-5 w-5 items-center justify-center rounded bg-[#F5F6F7] text-[11px] text-black/25">K</kbd>
-                  </span>
-                </button>
-              ) : null
-            ) : isTaskHome ? (
+            {isTaskHome ? (
               canCreateTask ? (
                 <button
                   type="button"
@@ -6835,27 +5751,7 @@ function QuarterlyWorkShell({
           </div>
 
           <div className="min-h-0 flex-1 space-y-3 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden px-4 pb-4 pt-0">
-            {isGoalHome ? (
-              goalStatusFilters.map((item) => {
-                const active = item.key === "all" ? goalStatusFilter.length === 0 : goalStatusFilter.includes(item.key);
-                const count = goalCounts[item.key];
-                return (
-                  <button
-                    key={item.key}
-                    type="button"
-                    data-tip={item.key === "all" ? "点击「全部」，取消选中其他状态" : "点击 选中/反选，shift + 点击 多选"}
-                    onClick={(event) => setGoalStatusFilter(item.key === "all" ? [] : event.shiftKey ? toggleFilterKey(goalStatusFilter, item.key) : plainStatusSelection(goalStatusFilter, item.key))}
-                    className={`status-pill-tip flex h-[46px] w-full items-center rounded-xl border px-3 text-left text-sm transition focus:outline-none ${
-                      active
-                        ? "border-[#0655FE] bg-white font-medium text-[#3069F9] shadow-[0px_6px_16px_0px_rgba(47,107,255,0.12)]"
-                        : "border-[#E5E6EB] bg-white font-normal text-[#181818] hover:border-[#3069F9]"
-                    }`}
-                  >
-                    {item.label}（{count}）
-                  </button>
-                );
-              })
-            ) : isProjectHome ? (
+            {isProjectHome ? (
               projectStatusFilters.map((item) => {
                 const active = item.key === "all" ? activeStatuses.length === 0 : activeStatuses.includes(item.key as Exclude<WorkspaceStatus, "all">);
                 const count = projectStatusCounts[item.key];
@@ -6936,42 +5832,7 @@ function QuarterlyWorkShell({
         </aside>
 
         <section className="flex min-w-0 flex-col overflow-hidden">
-          {isGoalHome ? (
-            visibleGoals.length ? (
-              activeView === "card" ? (
-              <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
-                <GoalCardGrid>
-                  {visibleGoals.map((goal) => (
-                    <GoalHomeCard
-                      key={goal.id}
-                      goal={goal}
-                      canEdit={canCreateGoal}
-                      onEdit={() => onEditGoal(goal)}
-                      onDelete={() => onDeleteGoal(goal)}
-                    />
-                  ))}
-                </GoalCardGrid>
-              </div>
-              ) : (
-                <GoalListTable
-                  goals={visibleGoals}
-                  canManage={canCreateGoal}
-                  onEdit={onEditGoal}
-                  onDelete={onDeleteGoal}
-                />
-              )
-            ) : (
-              <div className={`${bleedCardList ? "my-4" : ""} flex h-full min-h-0 flex-col rounded-2xl bg-white`}>
-                <EmptyProjectSection
-                  title="暂无目标"
-                  description="调整筛选条件，或新建目标开始规划。"
-                  buttonLabel="新建目标"
-                  canCreate={canCreateGoal}
-                  onCreate={onCreateGoal}
-                />
-              </div>
-            )
-          ) : isTaskHome ? (
+          {isTaskHome ? (
             visibleTasks.length ? (
               activeView === "card" ? (
                 <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
@@ -7156,7 +6017,6 @@ export function QuarterlyWorkContent({ data }: Props) {
         ?? data.projectWorkspaceItems.find((row) => row.id === valueDetailDialogId)
         ?? null
     : null;
-  const [createProductGoalDialog, setCreateProductGoalDialog] = useState(false);
   const [createValueTrackDialog, setCreateValueTrackDialog] = useState(false);
   const [createValueTrackProjectId, setCreateValueTrackProjectId] = useState<string | null>(null);
   const [valueTrackDialog, setValueTrackDialog] = useState<ValueTrackDialogState>(null);
@@ -7165,18 +6025,14 @@ export function QuarterlyWorkContent({ data }: Props) {
   const [tabSearchQuery, setTabSearchQuery] = useState("");
   const legacyLinkNormalizedRef = useRef(false);
   const valueTrackLogSectionRef = useRef<HTMLDivElement | null>(null);
-  const [productGoalDialog, setProductGoalDialog] = useState<ProductGoalDialogState>(null);
-  const [productGoalDeleteDialog, setProductGoalDeleteDialog] = useState<ProductGoalDeleteState>(null);
   const [valueTrackDeleteDialog, setValueTrackDeleteDialog] = useState<ValueTrackDeleteState>(null);
   const [projectDeleteDialog, setProjectDeleteDialog] = useState<ProjectDeleteState>(null);
   const [boardDeleteDialog, setBoardDeleteDialog] = useState<BoardDeleteState>(null);
   const [createProjectDialog, setCreateProjectDialog] = useState<ProjectStatus | null>(null);
   const [createProjectProductGoalIds, setCreateProjectProductGoalIds] = useState<string[]>([]);
   const [operationLogDialog, setOperationLogDialog] = useState<{ targetId?: string; targetTitle: string } | null>(null);
-  const canManageProductGoal = data.permissions.canManageProductGoal;
   const canManageProjectAndValueTracking = data.permissions.canManageProjectAndValueTracking;
   const canManageProductTask = data.permissions.canManageProductTask;
-  const canCreateProductGoal = data.canCreate && canManageProductGoal;
   const canCreateProject = data.canCreate && canManageProjectAndValueTracking;
   const canCreateTask = data.canCreate && canManageProductTask;
   const canCreateValueTrack = data.canCreate && canManageProjectAndValueTracking;
@@ -7484,929 +6340,10 @@ export function QuarterlyWorkContent({ data }: Props) {
     onSearch: applyTabSearch,
     onClear: clearTabSearch,
   };
-  const renderLegacyWorkspace = false;
-
   return (
     <>
-      {renderLegacyWorkspace ? (
-      <Card className="mb-4 !p-0 overflow-hidden">
-        <div className="px-5 pt-5">
-          <h1 className="text-3xl font-semibold tracking-tight">产品管理</h1>
-          <p className="mt-2 text-sm text-muted-foreground">按小组规划年度产品目标、项目规划 · 需求拆解 · 每周更新进展，延期自动预警；上线后跟踪需求价值</p>
-        </div>
-
-        {data.isSystemAdmin ? (
-          <div className="px-5 pt-3 flex flex-wrap items-end gap-8 text-sm shrink-0">
-            {data.departments.map((department) => (
-              <button
-                key={department.id}
-                type="button"
-                onClick={() => {
-                  setDepartmentTab(department.id);
-                  setTeamTab("all");
-                }}
-                className={`pb-3 border-b-2 transition ${
-                  departmentTab === department.id
-                    ? "border-primary text-primary font-medium"
-                    : "border-transparent text-muted-foreground hover:text-foreground"
-                }`}
-              >
-                {department.name}
-              </button>
-            ))}
-          </div>
-        ) : null}
-
-        {teamTabs.length > 0 ? (
-          <div className="px-5 pt-3 pb-4 flex flex-wrap items-center gap-2">
-            {teamTabs.map((team) => (
-              <button
-                key={team.id}
-                type="button"
-                onClick={() => setTeamTab(team.id)}
-                className={`rounded-lg px-3 py-1.5 text-sm transition ${teamTab === team.id ? "bg-primary text-primary-foreground" : "bg-card hover:bg-muted"}`}
-              >
-                {team.name}
-              </button>
-            ))}
-          </div>
-        ) : null}
-
-        <div className={`px-5 pb-4 flex flex-wrap items-center justify-between gap-4 ${teamTabs.length === 0 && !data.isSystemAdmin ? "pt-3" : ""}`}>
-          <div className="flex flex-wrap items-center gap-4">
-            <div className="inline-flex rounded-lg bg-muted p-1">
-              {[
-                { k: "goal" as const, label: "产品目标" },
-                { k: "project" as const, label: "项目看板" },
-                { k: "board" as const, label: "需求看板" },
-                { k: "value" as const, label: "需求价值跟踪" },
-                { k: "log" as const, label: "操作日志" },
-              ].map((t) => (
-                <button
-                  key={t.k}
-                  onClick={() => setTab(t.k)}
-                  className={`rounded-md px-4 py-1.5 text-sm transition ${
-                    tab === t.k ? "bg-card font-medium text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  {t.label}
-                </button>
-              ))}
-            </div>
-
-            {(canCreateProductGoal || canCreateProject || canCreateTask || canCreateValueTrack) && (
-              <div className="flex items-center gap-2">
-                {canCreateProductGoal ? (
-                  <Button className="h-9 rounded-lg px-4 text-sm font-semibold" variant="outlined" onClick={() => setCreateProductGoalDialog(true)}><Plus className="h-4 w-4" />新增产品目标</Button>
-                ) : null}
-                {canCreateProject ? (
-                  <Button className="h-9 rounded-lg px-4 text-sm font-semibold" variant="outlined" onClick={() => setCreateProjectDialog("NOT_STARTED")}><Plus className="h-4 w-4" />新增项目</Button>
-                ) : null}
-                {canCreateTask ? (
-                  <Button className="h-9 rounded-lg px-4 text-sm font-semibold" onClick={() => setCreateDialog({ status: "NOT_STARTED", title: "未启动" })}><Plus className="h-4 w-4" />新增需求</Button>
-                ) : null}
-                {canCreateValueTrack ? (
-                  <Button className="h-9 rounded-lg px-4 text-sm font-semibold" variant="outlined" onClick={() => openValueTrackCreateDialog(null)}><Plus className="h-4 w-4" />新增价值跟踪</Button>
-                ) : null}
-              </div>
-            )}
-
-            <div className="flex flex-wrap items-center gap-2">
-              <label className="flex h-9 items-center gap-2 rounded-md border border-[#D9D9D9] bg-white px-3 text-sm text-foreground transition-colors hover:border-[#3069F9]">
-                <select
-                  value={String(data.year)}
-                  onChange={(event) => updatePeriodFilters(Number.parseInt(event.target.value, 10), data.quarter === "all" ? "all" : data.quarter)}
-                  className="h-full bg-transparent outline-none"
-                >
-                  {data.availableYears.map((year) => (
-                    <option key={year} value={year}>{year} 年</option>
-                  ))}
-                </select>
-              </label>
-              <label className="flex h-9 items-center gap-2 rounded-md border border-[#D9D9D9] bg-white px-3 text-sm text-foreground transition-colors hover:border-[#3069F9]">
-                <select
-                  value={String(data.quarter)}
-                  onChange={(event) => updatePeriodFilters(data.year, event.target.value === "all" ? "all" : Number.parseInt(event.target.value, 10))}
-                  className="h-full bg-transparent outline-none"
-                >
-                  <option value="all">全部</option>
-                  {data.availableQuarters.map((quarter) => (
-                    <option key={quarter} value={quarter}>Q{quarter}季度</option>
-                  ))}
-                </select>
-              </label>
-            </div>
-          </div>
-
-          <div className="inline-flex rounded-lg bg-muted p-1">
-            {[
-              { key: "card" as const, label: "卡片" },
-              { key: "list" as const, label: "列表" },
-            ].map((mode) => (
-              <button
-                key={mode.key}
-                type="button"
-                onClick={() => setViewMode(mode.key)}
-                className={`rounded-md px-4 py-1.5 text-sm transition ${viewMode === mode.key ? "bg-card font-medium text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}
-              >
-                {mode.label}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="px-5 pb-5 pt-0">
-          <div key={`${tab}-${viewMode}`}>
-          {tab === "goal" ? (
-            <>
-            <BoardSearchBar
-              title="产品目标"
-              placeholder="搜索产品目标名称"
-              {...tabSearchBarProps}
-            />
-            {viewMode === "card" ? (
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
-              {filteredProductGoalColumns.map((column: Props["data"]["productGoalColumns"][number]) => (
-                <div key={column.key} className="min-h-[320px] rounded-xl border border-border bg-muted/30 p-3 shadow-sm">
-                  <div className="mb-3 flex items-center justify-between px-1">
-                    <div className="flex items-center gap-2">
-                      <Badge tone={column.tone}>{column.title}</Badge>
-                      <span className="text-xs text-muted-foreground">{column.items.length}</span>
-                    </div>
-                    {canCreateProductGoal ? (
-                      <button
-                        type="button"
-                        onClick={() => setCreateProductGoalDialog(true)}
-                        className="text-xs text-muted-foreground hover:text-foreground"
-                      >
-                        + 添加
-                      </button>
-                    ) : null}
-                  </div>
-                  <div className="space-y-2">
-                    {column.items.length ? (
-                      column.items.map((item: Props["data"]["productGoalColumns"][number]["items"][number]) => (
-                        <div key={item.id} className="rounded-lg border border-border bg-card p-3 shadow-sm transition hover:border-primary/40 hover:shadow-md">
-                          <div className="flex items-start justify-between gap-3">
-                            <div>
-                              <div className="text-sm font-medium leading-snug">{item.title}</div>
-                              <div className="mt-1 text-xs text-muted-foreground">
-                                {item.owner}{item.teamName ? ` · ${item.teamName}` : ""} · {item.year} 年
-                              </div>
-                            </div>
-                            <div className="flex items-center gap-1">
-                              <button
-                                type="button"
-                                onClick={() => setOperationLogDialog({ targetId: item.id, targetTitle: item.title })}
-                                className="rounded-md p-1 text-muted-foreground hover:bg-background hover:text-foreground"
-                                aria-label={`查看${item.title}的操作日志`}
-                              >
-                                <ScrollText className="h-4 w-4" />
-                              </button>
-                              {canCreateProject ? (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setCreateProjectProductGoalIds([item.id]);
-                                    setCreateProjectDialog("NOT_STARTED");
-                                  }}
-                                  className="rounded-md p-1 text-muted-foreground hover:bg-background hover:text-foreground"
-                                  aria-label={`为${item.title}新增项目`}
-                                >
-                                  <Plus className="h-4 w-4" />
-                                </button>
-                              ) : null}
-                              {canManageProductGoal ? (
-                                <>
-                                  <button
-                                    type="button"
-                                    onClick={() => setProductGoalDialog(item)}
-                                    className="rounded-md p-1 text-muted-foreground hover:bg-background hover:text-foreground"
-                                    aria-label={`编辑${item.title}`}
-                                  >
-                                    <Pencil className="h-4 w-4" />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => setProductGoalDeleteDialog(item)}
-                                    className="rounded-md p-1 text-muted-foreground hover:bg-background hover:text-destructive"
-                                    aria-label={`删除${item.title}`}
-                                  >
-                                    <Trash2 className="h-4 w-4" />
-                                  </button>
-                                </>
-                              ) : null}
-                            </div>
-                          </div>
-                          <div className="mt-3 text-xs text-muted-foreground">
-                            <span className="text-[11px]">预期收益：</span>
-                            <span className="font-medium text-foreground">{item.expectedOutcome || "-"}</span>
-                          </div>
-                        </div>
-                      ))
-                    ) : (
-                      <div className="py-8 text-center text-xs text-muted-foreground">暂无</div>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
-            ) : (
-              <div className="overflow-x-auto rounded-2xl border border-border bg-card">
-                <div className="px-5 py-3 border-b border-border bg-muted/30 grid grid-cols-[1.2fr_0.9fr_90px_1.3fr_1.3fr_0.9fr_1fr_1fr_120px] gap-4 text-xs text-muted-foreground">
-                  <div>产品目标名称</div>
-                  <div>负责人</div>
-                  <div>年份</div>
-                  <div>产品目标描述</div>
-                  <div>预期收益</div>
-                  <div>产品目标状态</div>
-                  <div>创建时间</div>
-                  <div>完成时间</div>
-                  <div className="text-right">操作</div>
-                </div>
-                <div className="divide-y divide-border">
-                  {filteredProductGoalColumns.flatMap((column) => column.items).length ? (
-                    filteredProductGoalColumns.flatMap((column) => column.items.map((item) => (
-                      <div key={`${column.key}-${item.id}`} className="px-5 py-4 grid grid-cols-[1.2fr_0.9fr_90px_1.3fr_1.3fr_0.9fr_1fr_1fr_120px] gap-4 items-start text-sm hover:bg-muted/20 transition">
-                        <div className="font-medium text-foreground break-words">{item.title}</div>
-                        <div className="text-muted-foreground break-words">{item.owner}</div>
-                        <div className="text-muted-foreground">{item.year}</div>
-                        <div className="text-muted-foreground whitespace-pre-wrap break-words">{item.description || "—"}</div>
-                        <div className="text-muted-foreground whitespace-pre-wrap break-words">{item.expectedOutcome || "—"}</div>
-                        <div className="text-muted-foreground">{projectTitleByStatus[item.status]}</div>
-                        <div className="text-muted-foreground">{formatDateTimeLabel(item.createdAt)}</div>
-                        <div className="text-muted-foreground">{formatDateTimeLabel(item.completedAt)}</div>
-                        <div className="text-right">
-                          <div className="inline-flex items-center justify-end gap-2 whitespace-nowrap text-sm">
-                            <button
-                              type="button"
-                              onClick={() => setOperationLogDialog({ targetId: item.id, targetTitle: item.title })}
-                              className="text-primary hover:underline"
-                              aria-label={`查看${item.title}的操作日志`}
-                            >
-                              日志
-                            </button>
-                            {canManageProductGoal ? (
-                              <>
-                                <button
-                                  type="button"
-                                  onClick={() => setProductGoalDialog(item)}
-                                  className="text-primary hover:underline"
-                                  aria-label={`编辑${item.title}`}
-                                >
-                                  编辑
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setProductGoalDeleteDialog(item)}
-                                  className="text-destructive hover:underline"
-                                  aria-label={`删除${item.title}`}
-                                >
-                                  删除
-                                </button>
-                              </>
-                            ) : null}
-                          </div>
-                        </div>
-                      </div>
-                    )))
-                  ) : (
-                    <div className="px-5 py-12 text-center text-sm text-muted-foreground">
-                      {tabSearchQuery ? "暂无匹配的产品目标数据" : "暂无产品目标数据"}
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
-            </>
-          ) : tab === "project" ? (
-            <>
-            <BoardSearchBar
-              title="项目看板"
-              placeholder="搜索项目名称"
-              {...tabSearchBarProps}
-            />
-            {viewMode === "card" ? (
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
-              {filteredProjectColumns.map((column: Props["data"]["projectColumns"][number]) => (
-                <div key={column.key} className="min-h-[320px] rounded-xl border border-border bg-muted/30 p-3 shadow-sm">
-                  <div className="mb-3 flex items-center justify-between px-1">
-                    <div className="flex items-center gap-2">
-                      <Badge tone={column.tone}>{column.title}</Badge>
-                      <span className="text-xs text-muted-foreground">{column.items.length}</span>
-                    </div>
-                    {canCreateProject ? (
-                      <button
-                        type="button"
-                        onClick={() => setCreateProjectDialog(column.status)}
-                        className="text-xs text-muted-foreground hover:text-foreground"
-                      >
-                        + 添加
-                      </button>
-                    ) : null}
-                  </div>
-                  <div className="space-y-2">
-                    {column.items.length ? (
-                      column.items.map((item: Props["data"]["projectColumns"][number]["items"][number]) => (
-                        <div key={item.id} className="rounded-lg border border-border bg-card p-3 shadow-sm transition hover:border-primary/40 hover:shadow-md">
-                          <div className="flex items-start justify-between gap-3">
-                            <div>
-                              <div className="text-sm font-medium leading-snug">{item.title}</div>
-                              <div className="mt-1 text-xs text-muted-foreground">
-                                {item.owner}{item.teamName ? ` · ${item.teamName}` : ""}
-                                {item.startQuarter && item.endQuarter ? ` · ${item.startQuarter} ~ ${item.endQuarter}` : ""}
-                                {item.startQuarter && !item.endQuarter ? ` · ${item.startQuarter} 起` : ""}
-                              </div>
-                            </div>
-                            <div className="flex items-center gap-1">
-                              <button
-                                type="button"
-                                onClick={() => setOperationLogDialog({ targetId: item.id, targetTitle: item.title })}
-                                className="rounded-md p-1 text-muted-foreground hover:bg-background hover:text-foreground"
-                                aria-label={`查看${item.title}的操作日志`}
-                              >
-                                <ScrollText className="h-4 w-4" />
-                              </button>
-                              {canCreateTask && projectAllowsNewRequirement(item.status) ? (
-                                <button
-                                  type="button"
-                                  onClick={() => setCreateDialog({ status: "NOT_STARTED", title: "未启动", projectId: item.id })}
-                                  className="rounded-md p-1 text-muted-foreground hover:bg-background hover:text-foreground"
-                                  aria-label={`为${item.title}新增需求`}
-                                >
-                                  <Plus className="h-4 w-4" />
-                                </button>
-                              ) : null}
-                              {canManageProjectAndValueTracking ? (
-                                <>
-                                  <button
-                                    type="button"
-                                    onClick={() => setProjectDialog({ item, title: column.title })}
-                                    className="rounded-md p-1 text-muted-foreground hover:bg-background hover:text-foreground"
-                                    aria-label={`编辑${item.title}`}
-                                  >
-                                    <Pencil className="h-4 w-4" />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => setProjectDeleteDialog(item)}
-                                    className="rounded-md p-1 text-muted-foreground hover:bg-background hover:text-destructive"
-                                    aria-label={`删除${item.title}`}
-                                  >
-                                    <Trash2 className="h-4 w-4" />
-                                  </button>
-                                </>
-                              ) : null}
-                            </div>
-                          </div>
-                          <div className="mt-3 flex items-center justify-between gap-4 text-xs text-muted-foreground">
-                            <div>
-                              <span className="text-[11px]">总需求数：</span>
-                              <span className="font-medium text-foreground">{item.workCount}</span>
-                            </div>
-                            <div>
-                              <span className="text-[11px]">未完成需求数：</span>
-                              <span className="font-medium text-foreground">{item.activeQuarterCount}</span>
-                            </div>
-                          </div>
-                        </div>
-                      ))
-                    ) : (
-                      <div className="py-8 text-center text-xs text-muted-foreground">暂无</div>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
-            ) : (
-              <div className="overflow-hidden rounded-2xl border border-border bg-card">
-                <div className={`px-4 py-3 border-b border-border bg-muted/30 grid ${projectListGridClass} gap-x-2 gap-y-3 text-xs text-muted-foreground`}>
-                  <div className="min-w-0">项目名称</div>
-                  <div className="min-w-0">所属产品目标</div>
-                  <div className="min-w-0">负责人</div>
-                  <div className="min-w-0">规划周期</div>
-                  <div className="min-w-0">预期收益</div>
-                  <div className="min-w-0">工作量(人天)</div>
-                  <div className="min-w-0">项目状态</div>
-                  <div className="min-w-0">创建时间</div>
-                  <div className="min-w-0">上线/完成时间</div>
-                  <div className="min-w-0 text-right">操作</div>
-                </div>
-                <div className="divide-y divide-border">
-                  {filteredProjectColumns.flatMap((column) => column.items).length ? (
-                    filteredProjectColumns.flatMap((column) => column.items.map((item) => (
-                      <div key={`${column.key}-${item.id}`} className={`px-4 py-4 grid ${projectListGridClass} gap-x-2 gap-y-3 items-start text-sm hover:bg-muted/20 transition`}>
-                        <div className="min-w-0 font-medium text-foreground break-words">{item.title}</div>
-                        <div className="min-w-0 text-muted-foreground break-words">{item.productGoalTitle || "—"}</div>
-                        <div className="min-w-0 text-muted-foreground break-words">{item.owner}</div>
-                        <ProjectQuarterRangeLabel startQuarter={item.startQuarter} endQuarter={item.endQuarter} />
-                        <div className="min-w-0 text-muted-foreground whitespace-pre-wrap break-words">{item.expectedOutcome || "—"}</div>
-                        <div className="min-w-0 text-muted-foreground">{item.workloadPersonDay ?? "—"}</div>
-                        <div className="min-w-0 break-words text-muted-foreground">{projectTitleByStatus[item.status]}</div>
-                        <div className="min-w-0 break-words text-muted-foreground">{formatDateTimeLabel(item.createdAt)}</div>
-                        <div className="min-w-0 break-words text-muted-foreground">{formatDateTimeLabel(item.launchedAt ?? item.completedAt)}</div>
-                        <div className="min-w-0 text-right">
-                          <div className="inline-flex items-center justify-end gap-2 whitespace-nowrap text-sm">
-                            <button
-                              type="button"
-                              onClick={() => setOperationLogDialog({ targetId: item.id, targetTitle: item.title })}
-                              className="text-primary hover:underline"
-                              aria-label={`查看${item.title}的操作日志`}
-                            >
-                              日志
-                            </button>
-                            {canManageProjectAndValueTracking ? (
-                              <>
-                                <button
-                                  type="button"
-                                  onClick={() => setProjectDialog({ item, title: projectTitleByStatus[item.status] })}
-                                  className="text-primary hover:underline"
-                                  aria-label={`编辑${item.title}`}
-                                >
-                                  编辑
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setProjectDeleteDialog(item)}
-                                  className="text-destructive hover:underline"
-                                  aria-label={`删除${item.title}`}
-                                >
-                                  删除
-                                </button>
-                              </>
-                            ) : null}
-                          </div>
-                        </div>
-                      </div>
-                    )))
-                  ) : (
-                    <div className="px-4 py-12 text-center text-sm text-muted-foreground">
-                      {tabSearchQuery ? "暂无匹配的项目数据" : "暂无项目数据"}
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
-            </>
-          ) : tab === "board" ? (
-            <>
-            <BoardSearchBar
-              title="需求看板"
-              placeholder="搜索需求名称"
-              {...tabSearchBarProps}
-            />
-            <div className="-mt-1 mb-3 flex items-center px-1">
-              <label className="inline-flex cursor-pointer items-center gap-2 text-sm text-muted-foreground">
-                <input
-                  type="checkbox"
-                  checked={needsDevOnly}
-                  onChange={(event) => setNeedsDevOnly(event.target.checked)}
-                  className="h-4 w-4 rounded border-border"
-                />
-                仅看需开发
-              </label>
-            </div>
-            {viewMode === "card" ? (
-            <>
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
-                {filteredTaskColumns.map((c) => (
-                  <div key={c.key} className="min-h-[320px] rounded-xl border border-border bg-muted/30 p-3 shadow-sm">
-                    <div className="mb-3 flex items-center justify-between px-1">
-                      <div className="flex items-center gap-2">
-                        <Badge tone={c.tone}>{c.title}</Badge>
-                        <span className="text-xs text-muted-foreground">{c.items.length}</span>
-                      </div>
-                      {canCreateTask ? (
-                        <button
-                          type="button"
-                          onClick={() => setCreateDialog({ status: c.status, title: c.title })}
-                          className="text-xs text-muted-foreground hover:text-foreground"
-                        >
-                          + 添加
-                        </button>
-                      ) : null}
-                    </div>
-                    <div className="space-y-2">
-                      {c.items.length ? (
-                        c.items.map((it) => (
-                          <div key={it.id} className="rounded-lg border border-border bg-card p-3 shadow-sm transition hover:border-primary/40 hover:shadow-md">
-                            <div className="flex items-start justify-between gap-3">
-                              <div>
-                                <div className="flex items-center gap-2">
-                                  <div className="text-sm font-medium leading-snug">{it.title}</div>
-                                  {it.needsDevelopment ? <Badge tone="info">需开发</Badge> : null}
-                                </div>
-                                <div className="mt-1 text-xs text-muted-foreground">关联项目：{it.projectTitle}</div>
-                              </div>
-                              <div className="flex items-center gap-1">
-                                <button
-                                  type="button"
-                                  onClick={() => setOperationLogDialog({ targetId: it.id, targetTitle: it.title })}
-                                  className="rounded-md p-1 text-muted-foreground hover:bg-background hover:text-foreground"
-                                  aria-label={`查看${it.title}的操作日志`}
-                                >
-                                  <ScrollText className="h-4 w-4" />
-                                </button>
-                                {canManageProductTask ? (
-                                  <>
-                                    <button
-                                      type="button"
-                                      onClick={() => setEditDialog({ item: it, title: c.title })}
-                                      className="rounded-md p-1 text-muted-foreground hover:bg-background hover:text-foreground"
-                                      aria-label={`编辑${it.title}`}
-                                    >
-                                      <Pencil className="h-4 w-4" />
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => setBoardDeleteDialog(it)}
-                                      className="rounded-md p-1 text-muted-foreground hover:bg-background hover:text-destructive"
-                                      aria-label={`删除${it.title}`}
-                                    >
-                                      <Trash2 className="h-4 w-4" />
-                                    </button>
-                                  </>
-                                ) : null}
-                              </div>
-                            </div>
-                            <div className="mt-2 flex items-center justify-between text-xs text-muted-foreground">
-                              <span>{it.owner}</span>
-                              {it.taskResult ? <span className="text-foreground">{it.taskResult}</span> : null}
-                              <span className={it.remainingWeeksLabel?.startsWith("逾期") ? "text-destructive" : "text-muted-foreground"}>{it.remainingWeeksLabel ?? "—"}</span>
-                            </div>
-                            {it.progress !== undefined && (
-                              <div className="mt-2">
-                                <Progress value={it.progress} tone={c.key === "delayed" ? "warning" : "primary"} />
-                              </div>
-                            )}
-                            {it.delay && (
-                              <div className="mt-2 flex items-center gap-1.5 text-xs text-destructive">
-                                <AlertTriangle className="h-3 w-3" />延期 {it.delay} 周
-                              </div>
-                            )}
-                          </div>
-                        ))
-                      ) : (
-                        <div className="py-8 text-center text-xs text-muted-foreground">暂无</div>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </>
-            ) : (
-              <div className="overflow-x-auto rounded-2xl border border-border bg-card">
-                <div className="px-5 py-3 border-b border-border bg-muted/30 grid grid-cols-[1.1fr_1fr_0.9fr_0.9fr_0.8fr_1.2fr_0.7fr_0.9fr_0.8fr_0.7fr_1fr_1fr_120px] gap-4 text-xs text-muted-foreground">
-                  <div>需求名称</div>
-                  <div>所属项目</div>
-                  <div>负责人</div>
-                  <div>需求周期</div>
-                  <div>剩余/逾期</div>
-                  <div>需求目标</div>
-                  <div>工作量(人天)</div>
-                  <div>需求状态</div>
-                  <div>需求结果</div>
-                  <div>是否需开发</div>
-                  <div>创建时间</div>
-                  <div>完成时间</div>
-                  <div className="text-right">操作</div>
-                </div>
-                <div className="divide-y divide-border">
-                  {filteredTaskColumns.flatMap((column) => column.items).length ? (
-                    filteredTaskColumns.flatMap((column) => column.items.map((item) => (
-                      <div key={`${column.key}-${item.id}`} className="px-5 py-4 grid grid-cols-[1.1fr_1fr_0.9fr_0.9fr_0.8fr_1.2fr_0.7fr_0.9fr_0.8fr_0.7fr_1fr_1fr_120px] gap-4 items-start text-sm hover:bg-muted/20 transition">
-                        <div className="font-medium text-foreground break-words">{item.title}</div>
-                        <div className="text-muted-foreground break-words">{item.projectTitle}</div>
-                        <div className="text-muted-foreground break-words">{item.owner}</div>
-                        <div className="text-muted-foreground">{formatTaskPeriodText(item)}</div>
-                        <div className={item.remainingWeeksLabel?.startsWith("逾期") ? "text-destructive" : "text-muted-foreground"}>
-                          {item.remainingWeeksLabel ?? "—"}
-                        </div>
-                        <div className="text-muted-foreground whitespace-pre-wrap break-words">{item.description || "—"}</div>
-                        <div className="text-muted-foreground">{item.workloadPersonDay ?? "—"}</div>
-                        <div className="text-muted-foreground">{columnTitleByStatus[item.status]}</div>
-                        <div className="text-muted-foreground">{item.taskResult || "—"}</div>
-                        <div className="text-muted-foreground">{item.needsDevelopment === null ? "—" : item.needsDevelopment ? "是" : "否"}</div>
-                        <div className="text-muted-foreground">{formatDateTimeLabel(item.createdAt)}</div>
-                        <div className="text-muted-foreground">{formatDateTimeLabel(item.completedAt)}</div>
-                        <div className="text-right">
-                          <div className="inline-flex items-center justify-end gap-2 whitespace-nowrap text-sm">
-                            <button
-                              type="button"
-                              onClick={() => setOperationLogDialog({ targetId: item.id, targetTitle: item.title })}
-                              className="text-primary hover:underline"
-                              aria-label={`查看${item.title}的操作日志`}
-                            >
-                              日志
-                            </button>
-                            {canManageProductTask && workAllowsEdit(item.status) ? (
-                              <>
-                                <button
-                                  type="button"
-                                  onClick={() => setEditDialog({ item, title: columnTitleByStatus[item.status] })}
-                                  className="text-primary hover:underline"
-                                  aria-label={`编辑${item.title}`}
-                                >
-                                  编辑
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setBoardDeleteDialog(item)}
-                                  className="text-destructive hover:underline"
-                                  aria-label={`删除${item.title}`}
-                                >
-                                  删除
-                                </button>
-                              </>
-                            ) : null}
-                          </div>
-                        </div>
-                      </div>
-                    )))
-                  ) : (
-                    <div className="px-5 py-12 text-center text-sm text-muted-foreground">
-                      {tabSearchQuery ? "暂无匹配的需求数据" : "暂无需求数据"}
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
-            </>
-          ) : tab === "value" ? (
-            <>
-            <BoardSearchBar
-              title="需求价值概览"
-              placeholder="搜索项目名称"
-              {...tabSearchBarProps}
-            />
-            {viewMode === "card" ? (
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
-              {valueOverviewCardColumns.map((column) => {
-                const items = filteredValueOverviewItems.filter((item) => matchesValueOverviewColumn(item, column.key));
-                return (
-                  <div key={column.key} className="min-h-[320px] rounded-xl border border-border bg-muted/30 p-3 shadow-sm">
-                    <div className="mb-3 flex items-center justify-between px-1">
-                      <div className="flex items-center gap-2">
-                        <Badge tone={column.tone}>{column.label}</Badge>
-                        <span className="text-xs text-muted-foreground">{items.length}</span>
-                      </div>
-                    </div>
-                    <div className="space-y-2">
-                      {items.length ? (
-                        items.map((item: Props["data"]["valueOverviewItems"][number]) => (
-                            <div key={item.id} className="rounded-lg border border-border bg-card p-3 shadow-sm transition hover:border-primary/40 hover:shadow-md">
-                              <div className="flex items-start justify-between gap-3">
-                                <div>
-                                  <div className="text-sm font-medium leading-snug">{item.title}</div>
-                                  <div className="mt-1 text-xs text-muted-foreground">
-                                    {item.owner} · {formatDateTimeLabel(item.launchedAt)}
-                                  </div>
-                                </div>
-                                <div className="flex items-center gap-1">
-                                  {canCreateValueTrack ? (
-                                    <button
-                                      type="button"
-                                      onClick={() => openValueTrackCreateDialog(item.id)}
-                                      className="rounded-md p-1 text-muted-foreground hover:bg-background hover:text-foreground"
-                                      aria-label={`为${item.title}新增价值跟踪`}
-                                    >
-                                      <Plus className="h-4 w-4" />
-                                    </button>
-                                  ) : null}
-                                  {canManageProjectAndValueTracking ? (
-                                    <>
-                                      <button
-                                        type="button"
-                                        onClick={() => setValueOverviewDialog(item)}
-                                        className="rounded-md p-1 text-muted-foreground hover:bg-background hover:text-foreground"
-                                        aria-label={`编辑${item.title}的项目价值`}
-                                      >
-                                        <Pencil className="h-4 w-4" />
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() => setProjectDeleteDialog(item)}
-                                        className="rounded-md p-1 text-muted-foreground hover:bg-background hover:text-destructive"
-                                        aria-label={`删除${item.title}`}
-                                      >
-                                        <Trash2 className="h-4 w-4" />
-                                      </button>
-                                    </>
-                                  ) : null}
-                                </div>
-                              </div>
-                              <div className="mt-3 space-y-2 text-xs text-muted-foreground">
-                                <div>
-                                  <span className="text-[11px]">价值判断：</span>
-                                  <span className="text-foreground">{item.valueJudgement || "—"}</span>
-                                </div>
-                                <div>
-                                  <span className="text-[11px]">工作量(人天)：</span>
-                                  <span className="text-foreground">{item.workloadPersonDay ?? "—"}</span>
-                                </div>
-                                <div>
-                                  <span className="text-[11px]">其他成本：</span>
-                                  <span className="text-foreground whitespace-pre-wrap break-words">{item.otherCost || "—"}</span>
-                                </div>
-                                <div>
-                                  <span className="text-[11px]">预期收益：</span>
-                                  <span className="text-foreground whitespace-pre-wrap break-words">{item.expectedOutcome || "—"}</span>
-                                </div>
-                                <div>
-                                  <span className="text-[11px]">实际收益：</span>
-                                  <span className="text-foreground whitespace-pre-wrap break-words">{item.actualValue || "—"}</span>
-                                </div>
-                              </div>
-                            </div>
-                          ))
-                      ) : (
-                        <div className="py-8 text-center text-xs text-muted-foreground">暂无</div>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          ) : (
-            <div className="space-y-6">
-              <div>
-                <div className="overflow-x-auto rounded-2xl border border-border bg-card">
-                  <div className="px-5 py-3 border-b border-border bg-muted/30 grid grid-cols-[1.2fr_0.9fr_110px_1fr_1fr_1fr_0.8fr_0.9fr_0.9fr_1fr_140px] gap-4 text-xs text-muted-foreground">
-                    <div>项目名称</div>
-                    <div>负责人</div>
-                    <div>工作量(人天)</div>
-                    <div>其他成本</div>
-                    <div>预期收益</div>
-                    <div>实际收益</div>
-                    <div>跟踪状态</div>
-                    <div>价值判断</div>
-                    <div>项目状态</div>
-                    <div>上线时间</div>
-                    <div className="text-right">操作</div>
-                  </div>
-                  <div className="divide-y divide-border">
-                    {filteredValueOverviewItems.length ? (
-                      filteredValueOverviewItems.map((item: Props["data"]["valueOverviewItems"][number]) => (
-                          <div key={item.id} className="px-5 py-4 grid grid-cols-[1.2fr_0.9fr_110px_1fr_1fr_1fr_0.8fr_0.9fr_0.9fr_1fr_140px] gap-4 items-start text-sm hover:bg-muted/20 transition">
-                            <div className="font-medium text-foreground break-words">{item.title}</div>
-                            <div className="text-muted-foreground break-words">{item.owner}</div>
-                            <div className="text-muted-foreground">{item.workloadPersonDay ?? "—"}</div>
-                            <div className="text-muted-foreground whitespace-pre-wrap break-words">{item.otherCost || "—"}</div>
-                            <div className="text-muted-foreground whitespace-pre-wrap break-words">{item.expectedOutcome || "—"}</div>
-                            <div className="text-muted-foreground whitespace-pre-wrap break-words">{item.actualValue || "—"}</div>
-                            <div className="text-muted-foreground">{item.valueTrackStatus}</div>
-                            <div className="text-muted-foreground">{item.valueJudgement || "—"}</div>
-                            <div className="text-muted-foreground">{projectTitleByStatus[item.status]}</div>
-                            <div className="text-muted-foreground">{formatDateTimeLabel(item.launchedAt)}</div>
-                            <div className="text-right">
-                              <div className="inline-flex flex-col items-end gap-1 whitespace-nowrap text-sm">
-                                {canManageProjectAndValueTracking ? (
-                                  <button
-                                    type="button"
-                                    onClick={() => setValueOverviewDialog(item)}
-                                    className="text-primary hover:underline"
-                                    aria-label={`编辑${item.title}的项目价值`}
-                                  >
-                                    编辑
-                                  </button>
-                                ) : null}
-                                {canCreateValueTrack ? (
-                                  <button
-                                    type="button"
-                                    onClick={() => openValueTrackCreateDialog(item.id)}
-                                    className="text-primary hover:underline"
-                                    aria-label={`为${item.title}新增价值跟踪`}
-                                  >
-                                    新增跟踪
-                                  </button>
-                                ) : null}
-                                <button
-                                  type="button"
-                                  onClick={() => focusValueTrackLogs(item.title)}
-                                  className="text-primary hover:underline"
-                                  aria-label={`查看${item.title}的跟踪日志`}
-                                >
-                                  查看日志
-                                </button>
-                              </div>
-                            </div>
-                          </div>
-                      ))
-                    ) : (
-                      <div className="px-5 py-12 text-center text-sm text-muted-foreground">
-                        {tabSearchQuery ? "暂无匹配的需求价值概览数据" : "暂无需求价值概览数据"}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              <div ref={valueTrackLogSectionRef}>
-                <h3 className="mb-3 text-sm font-medium text-foreground">价值跟踪日志</h3>
-                <div className="overflow-x-auto rounded-2xl border border-border bg-card">
-                  <div className="px-5 py-3 border-b border-border bg-muted/30 grid grid-cols-[1.2fr_0.9fr_1fr_1.6fr_1.6fr_120px] gap-4 text-xs text-muted-foreground">
-                    <div>项目</div>
-                    <div>负责人</div>
-                    <div>跟踪时间</div>
-                    <div>跟踪结果</div>
-                    <div>后续优化</div>
-                    <div className="text-right">操作</div>
-                  </div>
-                  <div className="divide-y divide-border">
-                    {filteredValueTrackItems.length ? (
-                      filteredValueTrackItems.map((item: Props["data"]["valueTrackItems"][number]) => (
-                        <div key={item.id} className="px-5 py-4 grid grid-cols-[1.2fr_0.9fr_1fr_1.6fr_1.6fr_120px] gap-4 items-start text-sm hover:bg-muted/20 transition">
-                          <div className="font-medium text-foreground break-words">{item.projectTitle}</div>
-                          <div className="text-muted-foreground break-words">{item.owner}</div>
-                          <div className="text-muted-foreground">{formatTrackedAtLabel(item.trackedAt)}</div>
-                          <div className="text-muted-foreground whitespace-pre-wrap break-words">{item.trackingResult}</div>
-                          <div className="text-muted-foreground whitespace-pre-wrap break-words">{item.followUpOptimization || "—"}</div>
-                          <div className="text-right">
-                            {canManageProjectAndValueTracking ? (
-                              <div className="inline-flex items-center justify-end gap-2 whitespace-nowrap text-sm">
-                                <button
-                                  type="button"
-                                  onClick={() => setValueTrackDialog({
-                                    track: item,
-                                    project: null,
-                                  })}
-                                  className="text-primary hover:underline"
-                                  aria-label={`编辑${item.projectTitle}的价值跟踪`}
-                                >
-                                  编辑
-                                </button>
-                                {!item.isFinal && item.trackingSequence !== 1 && item.trackingSequence !== 2 ? (
-                                  <button
-                                    type="button"
-                                    onClick={() => setValueTrackDeleteDialog(item)}
-                                    className="text-destructive hover:underline"
-                                    aria-label={`删除${item.projectTitle}的价值跟踪`}
-                                  >
-                                    删除
-                                  </button>
-                                ) : null}
-                              </div>
-                            ) : (
-                              <span className="text-muted-foreground">—</span>
-                            )}
-                          </div>
-                        </div>
-                      ))
-                    ) : (
-                      <div className="px-5 py-12 text-center text-sm text-muted-foreground">
-                        {tabSearchQuery ? "暂无匹配的价值跟踪日志" : "暂无价值跟踪日志数据"}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-            </>
-          ) : (
-            <>
-            <BoardSearchBar
-              title="操作日志"
-              placeholder="搜索对象名称、操作内容或操作人"
-              {...tabSearchBarProps}
-            />
-            <div className="overflow-x-auto rounded-2xl border border-border bg-card">
-              <div className="px-5 py-3 border-b border-border bg-muted/30 grid grid-cols-[1fr_0.7fr_1.2fr_0.8fr_0.7fr_2.2fr] gap-4 text-xs text-muted-foreground">
-                <div>时间</div>
-                <div>对象类型</div>
-                <div>对象名称</div>
-                <div>操作人</div>
-                <div>操作内容</div>
-                <div>操作备注</div>
-              </div>
-              <div className="divide-y divide-border">
-                {filteredOperationLogs.length ? (
-                  filteredOperationLogs.map((log) => (
-                    <div key={log.id} className="px-5 py-4 grid grid-cols-[1fr_0.7fr_1.2fr_0.8fr_0.7fr_2.2fr] gap-4 items-start text-sm hover:bg-muted/20 transition">
-                      <div className="text-muted-foreground">{formatDateTimeLabel(log.createdAt)}</div>
-                      <div className="text-muted-foreground">{OPERATION_LOG_TARGET_TYPE_LABELS[log.targetType as OperationLogTargetType] ?? log.targetType}</div>
-                      <div className="font-medium text-foreground break-words">{log.targetTitle}</div>
-                      <div className="text-muted-foreground">{log.operator}</div>
-                      <div className="text-muted-foreground">{log.action}</div>
-                      <div className="text-muted-foreground whitespace-pre-wrap break-words">{log.remark || "—"}</div>
-                    </div>
-                  ))
-                ) : (
-                  <div className="px-5 py-12 text-center text-sm text-muted-foreground">
-                    {tabSearchQuery ? "暂无匹配的操作日志" : "暂无操作日志数据"}
-                  </div>
-                )}
-              </div>
-            </div>
-            </>
-          )}
-          </div>
-        </div>
-      </Card>
-      ) : (
         <QuarterlyWorkShell
           data={data}
-          canCreateGoal={canCreateProductGoal}
           canCreateProject={canCreateProject}
           canCreateTask={canCreateTask}
           canCreateValueTrack={canCreateValueTrack}
@@ -8421,7 +6358,6 @@ export function QuarterlyWorkContent({ data }: Props) {
             if (nextTab === "task" || nextTab === "value") params.delete("status");
             pushWorkspaceUrl(params);
           } : undefined}
-          onCreateGoal={() => setCreateProductGoalDialog(true)}
           onCreateProject={(status) => setCreateProjectDialog(status)}
           onCreateTask={(projectId) => setCreateDialog({ status: "NOT_STARTED", title: "未启动", projectId })}
           onViewProjectDetail={(item) => openProjectDetail(item.id)}
@@ -8432,8 +6368,6 @@ export function QuarterlyWorkContent({ data }: Props) {
             setCreateValueTrackDialog(true);
           }}
           onBackfill={(project) => setBackfillDialog({ project })}
-          onEditGoal={(item) => setProductGoalDialog(item)}
-          onDeleteGoal={(item) => setProductGoalDeleteDialog(item)}
           onEditProject={(item) => setProjectDialog({ item, title: projectTitleByStatus[item.status] })}
           onDeleteProject={(item) => setProjectDeleteDialog(item)}
           onEditTask={(item) => setEditDialog({ item, title: columnTitleByStatus[item.status] })}
@@ -8449,7 +6383,6 @@ export function QuarterlyWorkContent({ data }: Props) {
           onEditValueOverview={openValueOverviewDialog}
           onOpenOperationLogs={() => setOperationLogDialog({ targetTitle: "全部操作日志" })}
         />
-      )}
 
       <Dialog open={!!createDialog} onClose={() => setCreateDialog(null)} title="新增需求" stickyLayout>
         {createDialog && (
@@ -8510,17 +6443,6 @@ export function QuarterlyWorkContent({ data }: Props) {
             onClose={() => setProjectDialog(null)}
           />
         )}
-      </Dialog>
-
-      <Dialog open={createProductGoalDialog} onClose={() => setCreateProductGoalDialog(false)} title="新增产品目标">
-        {createProductGoalDialog ? (
-          <ProductGoalCreateForm
-            data={data}
-            departmentOrgNodeId={departmentTab}
-            memberOptions={getMemberOptionsForForm()}
-            onClose={() => setCreateProductGoalDialog(false)}
-          />
-        ) : null}
       </Dialog>
 
       {projectDetailDialog ? (
@@ -8596,26 +6518,6 @@ export function QuarterlyWorkContent({ data }: Props) {
           onClose={() => setOperationLogDialog(null)}
         />
       ) : null}
-
-      <Dialog open={!!productGoalDialog} onClose={() => setProductGoalDialog(null)} title="编辑产品目标" stickyLayout>
-        {productGoalDialog ? (
-          <ProductGoalEditForm
-            item={productGoalDialog}
-            departmentOrgNodeId={departmentTab}
-            memberOptions={getMemberOptionsForForm(productGoalDialog.ownerId)}
-            onClose={() => setProductGoalDialog(null)}
-          />
-        ) : null}
-      </Dialog>
-
-      <Dialog open={!!productGoalDeleteDialog} onClose={() => setProductGoalDeleteDialog(null)} title="删除产品目标">
-        {productGoalDeleteDialog ? (
-          <ProductGoalDeleteForm
-            item={productGoalDeleteDialog}
-            onClose={() => setProductGoalDeleteDialog(null)}
-          />
-        ) : null}
-      </Dialog>
 
       <Dialog open={!!valueOverviewDialog} onClose={() => setValueOverviewDialog(null)} title="编辑项目价值" stickyLayout>
         {valueOverviewDialog ? (
