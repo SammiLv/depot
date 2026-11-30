@@ -94,8 +94,6 @@ type BoardItem = {
   remainingWeeksLabel: string | null;
   createdAt: Date;
   completedAt: Date | null;
-  progress?: number;
-  delay?: number;
 };
 
 type ProductGoalBoardItem = {
@@ -793,20 +791,6 @@ export async function getQuarterlyWorkData(currentUser: DataScopeInput, options?
 
   const activeWorks = works.filter((work) => isQuarterlyWorkVisibleInPeriod(work, activePeriod, now));
 
-  const workIds = activeWorks.map((work) => work.id);
-  const allMonthlyPlans = workIds.length
-    ? await prisma.monthlyWorkPlan.findMany({
-        where: { quarterlyWorkId: { in: workIds } },
-      })
-    : [];
-
-  const plansByWork = new Map<string, typeof allMonthlyPlans>();
-  for (const plan of allMonthlyPlans) {
-    const list = plansByWork.get(plan.quarterlyWorkId) ?? [];
-    list.push(plan);
-    plansByWork.set(plan.quarterlyWorkId, list);
-  }
-
   const worksByProject = new Map<string, typeof works>();
   for (const work of works) {
     const list = worksByProject.get(work.projectId) ?? [];
@@ -840,11 +824,6 @@ export async function getQuarterlyWorkData(currentUser: DataScopeInput, options?
     ?? null;
 
   const toBoardItem = (work: (typeof activeWorks)[number]): BoardItem => {
-    const plans = plansByWork.get(work.id) ?? [];
-    const totalPlans = plans.length;
-    const completedPlans = plans.filter((plan) => plan.status === "COMPLETED").length;
-    const delayedPlans = plans.filter((plan) => plan.status === "DELAYED_COMPLETED").length;
-    const progress = totalPlans > 0 ? Math.round((completedPlans / totalPlans) * 100) : undefined;
     const ownerAffiliation = ownerAffiliationByUserId.get(work.ownerId);
     const teamOrgNodeId = ownerAffiliation?.teamOrgNodeId ?? getTeamOrgNodeIdForRecord(work.orgNodeId, orgNodeById);
     const departmentOrgNodeId = ownerAffiliation?.departmentOrgNodeId
@@ -877,8 +856,6 @@ export async function getQuarterlyWorkData(currentUser: DataScopeInput, options?
       remainingWeeksLabel: formatTaskRemainLabel(work),
       createdAt: work.createdAt,
       completedAt: work.completedAt,
-      progress,
-      delay: delayedPlans > 0 ? delayedPlans : undefined,
     };
   };
 

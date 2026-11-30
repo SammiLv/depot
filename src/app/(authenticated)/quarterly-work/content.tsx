@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import { createPortal } from "react-dom";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { DatePicker as RjDatePicker, DateRangePicker as RjDateRangePicker, Input as RjInput, Popover, Select as RjSelect, Textarea as RjTextarea } from "@rjmart/ui";
-import { Badge, Card, Progress } from "@/components/ui-kit";
+import { Badge, Card } from "@/components/ui-kit";
 import { createProject, createQuarterlyWork, createValueTrack, backfillQuarterlyWork, deleteProject, deleteQuarterlyWork, deleteValueTrack, submitValueTrack, updateProject, updateProjectValue, updateQuarterlyWork } from "@/server/quarterly-work/actions";
 import type { getQuarterlyWorkData } from "@/server/quarterly-work/quarterly-work-query";
 import {
