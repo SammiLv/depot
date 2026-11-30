@@ -1,9 +1,11 @@
 import { parseQuarterCode } from "@/server/quarterly-work/overdue-utils";
 
-export type ActivePeriod = {
+type YearPeriod = {
   year: number;
   quarter: number | "all";
 };
+
+export type ActivePeriod = YearPeriod | { year: "all"; quarter: "all" };
 
 export function compareYearQuarter(
   left: { year: number; quarter: number },
@@ -140,6 +142,7 @@ export function isQuarterlyWorkVisibleInPeriod(
   period: ActivePeriod,
   now: Date,
 ) {
+  if (period.year === "all") return true;
   if (period.quarter === "all") {
     return isQuarterlyWorkVisibleInYearAllView(work, period.year);
   }
@@ -178,6 +181,7 @@ export function isProjectVisibleInPeriod(
   period: ActivePeriod,
   now: Date,
 ) {
+  if (period.year === "all") return true;
   if (period.quarter === "all") {
     return isProjectVisibleInYearAllView(project, period.year);
   }
@@ -201,7 +205,7 @@ export function getQuarterByDate(date: Date | null | undefined) {
   return Math.floor(date.getMonth() / 3) + 1;
 }
 
-function getPeriodRange(period: ActivePeriod): { start: Date; end: Date } {
+function getPeriodRange(period: YearPeriod): { start: Date; end: Date } {
   if (period.quarter === "all") {
     return { start: new Date(period.year, 0, 1), end: new Date(period.year + 1, 0, 1) };
   }
@@ -217,6 +221,7 @@ export function isLaunchedProjectVisibleInPeriod(
   if (project.status !== "LAUNCHED" || isOverdue) {
     return false;
   }
+  if (period.year === "all") return true;
   if (period.quarter === "all") {
     return (project.launchedAt?.getFullYear() ?? period.year) === period.year;
   }
@@ -233,6 +238,7 @@ export function isValueTrackVisibleInPeriod(
   track: { trackedAt: Date; periodStartAt?: Date | null; deadlineAt?: Date | null },
   period: ActivePeriod,
 ) {
+  if (period.year === "all") return true;
   const { start, end } = getPeriodRange(period);
   if (track.periodStartAt && track.deadlineAt) {
     return track.periodStartAt < end && track.deadlineAt >= start;

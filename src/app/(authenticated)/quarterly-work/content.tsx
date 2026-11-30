@@ -5503,16 +5503,22 @@ function QuarterlyWorkShell({
           />
           <WorkspaceFilterSelect
             width={112}
+            ariaLabel="年度"
             value={String(data.year)}
-            onChange={(value) => onUpdateFilters({ year: value })}
-            options={data.availableYears.map((year) => ({ value: String(year), label: String(year) }))}
+            onChange={(value) => onUpdateFilters(value === "all" ? { year: value, quarter: "all" } : { year: value })}
+            options={[
+              { value: "all", label: "全部" },
+              ...data.availableYears.map((year) => ({ value: String(year), label: String(year) })),
+            ]}
           />
           <WorkspaceFilterSelect
             width={112}
+            ariaLabel="季度"
+            disabled={data.year === "all"}
             value={String(data.quarter)}
             onChange={(value) => onUpdateFilters({ quarter: value })}
             options={[
-              { value: "all", label: "全年" },
+              { value: "all", label: data.year === "all" ? "全部季度" : "全年" },
               ...data.availableQuarters.map((quarter) => ({ value: String(quarter), label: `Q${quarter}` })),
             ]}
           />

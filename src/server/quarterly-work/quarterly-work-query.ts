@@ -41,7 +41,7 @@ type ProjectPanelMode = "task" | "value";
 type WorkspacePanel = "goal" | "project" | "task" | "value" | "plan";
 
 type QuarterlyWorkQueryOptions = {
-  selectedYear?: number;
+  selectedYear?: ActivePeriod["year"];
   selectedQuarter?: number | "all";
   goalId?: string | "all";
   view?: WorkspaceViewMode;
@@ -769,19 +769,27 @@ export async function getQuarterlyWorkData(currentUser: DataScopeInput, options?
   const now = new Date();
   const fallbackYear = now.getFullYear();
   const fallbackQuarter = Math.floor(now.getMonth() / 3) + 1;
-  const availableYears = Array.from(new Set(works.map((work) => work.year))).sort((a, b) => b - a);
+  const periodYears = new Set([...works.map((work) => work.year), ...productGoals.map((goal) => goal.year)]);
+  for (const project of projects) {
+    for (const code of [project.startQuarter, project.endQuarter]) {
+      const period = parseQuarterCode(code);
+      if (period) periodYears.add(period.year);
+    }
+  }
+  const availableYears = [...periodYears].sort((a, b) => b - a);
   if (!availableYears.includes(fallbackYear)) availableYears.unshift(fallbackYear);
-  const activeYear = availableYears.includes(options?.selectedYear ?? Number.NaN) ? options!.selectedYear! : fallbackYear;
   const availableQuarters = [1, 2, 3, 4];
-  const allQuarterSelected = options?.selectedQuarter === "all";
-  const selectedQuarter = typeof options?.selectedQuarter === "number" ? options.selectedQuarter : undefined;
-  const activeQuarter = allQuarterSelected
-    ? "all"
-    : availableQuarters.includes(selectedQuarter ?? Number.NaN)
-      ? selectedQuarter!
-      : (availableQuarters.includes(fallbackQuarter) ? fallbackQuarter : availableQuarters[0]);
+  const selectedYear = options?.selectedYear;
+  const selectedQuarter = options?.selectedQuarter;
+  const activePeriod: ActivePeriod = selectedYear === "all"
+    ? { year: "all", quarter: "all" }
+    : {
+        year: typeof selectedYear === "number" && availableYears.includes(selectedYear) ? selectedYear : fallbackYear,
+        quarter: selectedQuarter === "all" || (typeof selectedQuarter === "number" && availableQuarters.includes(selectedQuarter))
+          ? selectedQuarter
+          : fallbackQuarter,
+      };
   const isWorkOverdue = (work: (typeof works)[number]) => formatTaskRemainLabel(work)?.startsWith("逾期") ?? false;
-  const activePeriod: ActivePeriod = { year: activeYear, quarter: activeQuarter };
 
   const activeWorks = works.filter((work) => isQuarterlyWorkVisibleInPeriod(work, activePeriod, now));
 
@@ -1214,10 +1222,10 @@ export async function getQuarterlyWorkData(currentUser: DataScopeInput, options?
       if (project.status === "COMPLETED" || project.status === "CLOSED") return false;
       return isProjectVisibleInPeriod(project, activePeriod, now);
     }
-    if (isProjectValueTrackOverdue(project)) return true;
-    return allQuarterSelected
-      ? doesYearOverlapTrackingWindow(project.launchedAt, activeYear)
-      : doesCalendarQuarterOverlapTrackingWindow(project.launchedAt, activeYear, activeQuarter as number);
+    if (activePeriod.year === "all" || isProjectValueTrackOverdue(project)) return true;
+    return activePeriod.quarter === "all"
+      ? doesYearOverlapTrackingWindow(project.launchedAt, activePeriod.year)
+      : doesCalendarQuarterOverlapTrackingWindow(project.launchedAt, activePeriod.year, activePeriod.quarter);
   };
 
   const getCurrentTrackingSequence = (projectId: string): number | null => {
@@ -1548,7 +1556,7 @@ export async function getQuarterlyWorkData(currentUser: DataScopeInput, options?
       isAll: true,
     },
     ...productGoals
-      .filter((goal) => goal.year === activeYear || visibleGoalIds.has(goal.id))
+      .filter((goal) => activePeriod.year === "all" || goal.year === activePeriod.year || visibleGoalIds.has(goal.id))
       .map(toGoalNavigationItem),
   ];
 
@@ -1579,8 +1587,8 @@ export async function getQuarterlyWorkData(currentUser: DataScopeInput, options?
   ]);
 
   return {
-    year: activeYear,
-    quarter: activeQuarter,
+    year: activePeriod.year,
+    quarter: activePeriod.quarter,
     availableYears,
     availableQuarters,
     productGoalColumns,
