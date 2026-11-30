@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/server/db/prisma";
+import { PLANNING_STATUS_CANCELLED, PLANNING_STATUS_PLANNED, PLANNING_STATUS_PLANNING } from "@/server/quarterly-work/planning-status-constants";
 import { requireCurrentUser } from "@/server/auth/current-user";
 import { findNearestDepartmentOrgNodeId, getDescendantOrgNodeIds } from "@/server/organization/org-tree-utils";
 import {
@@ -177,6 +178,7 @@ async function assertLaunchedProjectHasCompletedRequirement(projectId: string, n
 
 function revalidateQuarterlyWork() {
   revalidatePath("/quarterly-work");
+  revalidatePath("/goal-planning");
   revalidatePath("/dashboard");
 }
 
@@ -656,10 +658,15 @@ async function findEditableProject(currentUser: ScopeUser, projectId: string, op
     select: {
       id: true,
       status: true,
+      planningStatus: true,
     },
   });
 
   if (!project) throw new Error("项目不存在或无权限编辑");
+  // 规划行（规划中/已取消）不可挂需求，须先在目标规划页转项目
+  if (project.planningStatus !== PLANNING_STATUS_PLANNED) {
+    throw new Error("规划中的项目不可新增需求，请先在目标规划页将其转为项目");
+  }
   if (!options?.allowTerminal && (project.status === "COMPLETED" || project.status === "CLOSED")) {
     throw new Error("已完成或已关闭的项目不能新增季度工作");
   }
@@ -1184,8 +1191,11 @@ export async function updateProjectStatus(formData: FormData) {
       id: projectId,
       ...getProjectManagementScopeWhere(currentUser, departmentOrgNodeId, scopedOrgNodeIds),
     },
-    select: { id: true, status: true, title: true, launchedAt: true, workloadPersonDay: true, needsDevelopment: true },
+    select: { id: true, status: true, title: true, launchedAt: true, workloadPersonDay: true, needsDevelopment: true, planningStatus: true },
   });
+  if (project && project.planningStatus !== PLANNING_STATUS_PLANNED) {
+    throw new Error("该记录是规划，请在目标规划页操作");
+  }
 
   if (!project) throw new Error("项目不存在或无权限编辑");
 
@@ -1902,10 +1912,13 @@ export async function deleteProject(formData: FormData) {
       id: projectId,
       ...getProjectManagementScopeWhere(currentUser, departmentOrgNodeId, scopedOrgNodeIds),
     },
-    select: { id: true, title: true, status: true },
+    select: { id: true, title: true, status: true, planningStatus: true },
   });
 
   if (!project) throw new Error("项目不存在或无权限删除");
+  if (project.planningStatus !== PLANNING_STATUS_PLANNED) {
+    throw new Error("该记录是规划，请在目标规划页删除");
+  }
   // 已终态项目删除需「项目需求编辑&删除」数据修正权限（保留历史数据与审计链）
   if (project.status === "COMPLETED" || project.status === "CLOSED") {
     if (!(await canEditTerminalProjectWork(currentUser))) {
@@ -2017,9 +2030,13 @@ export async function updateProject(formData: FormData) {
       workloadPersonDay: true,
       otherCost: true,
       needsDevelopment: true,
+      planningStatus: true,
     },
   });
   if (!project) throw new Error("项目不存在或无权限编辑");
+  if (project.planningStatus !== PLANNING_STATUS_PLANNED) {
+    throw new Error("该记录是规划，请在目标规划页操作");
+  }
   // 已终态项目编辑需「项目需求编辑&删除」数据修正权限（改动仍会同步价值跟踪并重算首版完成度）
   if (project.status === "COMPLETED" || project.status === "CLOSED") {
     if (!(await canEditTerminalProjectWork(currentUser))) {
@@ -2221,6 +2238,212 @@ export async function updateProject(formData: FormData) {
       remark: projectUpdateRemark,
     });
   }
+
+  revalidateQuarterlyWork();
+}
+
+// ==================== 规划（目标规划页「规划」tab） ====================
+// 规划与项目同表：planningStatus = PLANNING（规划中）/ PLANNED（已规划=正式项目）/ CANCELLED（已取消）。
+// 规划行只允许 PLANNING 编辑；确认要做走 convertPlanToProject 转项目（不可逆）；取消/重新打开走 setPlanCancelled。
+
+async function findEditablePlan(currentUser: ScopeUser, projectId: string) {
+  const { departmentOrgNodeId, scopedOrgNodeIds } = await getProjectManagementDepartmentScope(currentUser);
+  const plan = await prisma.project.findFirst({
+    where: {
+      id: projectId,
+      ...getProjectManagementScopeWhere(currentUser, departmentOrgNodeId, scopedOrgNodeIds),
+    },
+    select: { id: true, title: true, status: true, planningStatus: true },
+  });
+  if (!plan) throw new Error("规划不存在或无权限操作");
+  if (plan.planningStatus === PLANNING_STATUS_PLANNED) {
+    throw new Error("该记录已进入项目流程，请在项目需求页操作");
+  }
+  return plan;
+}
+
+export async function createPlan(formData: FormData) {
+  const { currentUser } = await requireManageProjectAndValueTracking();
+  const title = requiredString(formData.get("title"), "规划名称");
+  const productGoalIds = parseRequiredProductGoalIds(formData);
+  const ownerId = requiredString(formData.get("ownerId"), "负责人");
+  const departmentOrgNodeId = parseDepartmentOrgNodeId(formData.get("departmentOrgNodeId"));
+  const description = requiredString(formData.get("description"), "规划描述");
+  const expectedOutcome = requiredString(formData.get("expectedOutcome"), "预期收益");
+  const needsDevelopment = parseRequiredBoolean(formData.get("needsDevelopment"), "是否需要开发");
+  const startQuarter = parseRequiredQuarter(formData.get("startQuarter"), "起始季度");
+  const endQuarter = parseRequiredQuarter(formData.get("endQuarter"), "结束季度");
+  assertQuarterRange(startQuarter, endQuarter);
+  const workloadPersonDay = parseOptionalFloat(formData.get("workloadPersonDay"));
+  const owner = await findEditableOwner(currentUser, ownerId, departmentOrgNodeId);
+  const { departmentOrgNodeId: scopeDepartmentOrgNodeId, scopedOrgNodeIds } = await getProjectManagementDepartmentScope(currentUser);
+  const scopeWhere = getProjectManagementScopeWhere(currentUser, scopeDepartmentOrgNodeId, scopedOrgNodeIds);
+  await validateProductGoalIds(productGoalIds, scopeWhere);
+
+  const created = await prisma.$transaction(async (tx) => {
+    const plan = await tx.project.create({
+      data: {
+        title,
+        description,
+        expectedOutcome,
+        startQuarter,
+        endQuarter,
+        ownerId: owner.id,
+        orgNodeId: owner.orgNodeId,
+        // 规划行的项目状态只是占位（不展示为项目），转项目时置 NOT_STARTED
+        status: "NOT_STARTED",
+        planningStatus: PLANNING_STATUS_PLANNING,
+        needsDevelopment,
+        workloadPersonDay,
+        createdById: currentUser.id,
+      },
+    });
+    await replaceProjectProductGoals(tx, plan.id, productGoalIds);
+    return plan;
+  });
+
+  await writeOperationLog(prisma, {
+    targetType: "PROJECT",
+    targetId: created.id,
+    targetTitle: title,
+    action: OPERATION_LOG_ACTION_CREATE,
+    operatorId: currentUser.id,
+    remark: `新增规划「${title}」`,
+  });
+
+  revalidateQuarterlyWork();
+}
+
+export async function updatePlan(formData: FormData) {
+  const { currentUser } = await requireManageProjectAndValueTracking();
+  const projectId = requiredString(formData.get("projectId"), "规划");
+  const title = requiredString(formData.get("title"), "规划名称");
+  const productGoalIds = parseRequiredProductGoalIds(formData);
+  const ownerId = requiredString(formData.get("ownerId"), "负责人");
+  const departmentOrgNodeId = parseDepartmentOrgNodeId(formData.get("departmentOrgNodeId"));
+  const description = requiredString(formData.get("description"), "规划描述");
+  const expectedOutcome = requiredString(formData.get("expectedOutcome"), "预期收益");
+  const needsDevelopment = parseRequiredBoolean(formData.get("needsDevelopment"), "是否需要开发");
+  const startQuarter = parseRequiredQuarter(formData.get("startQuarter"), "起始季度");
+  const endQuarter = parseRequiredQuarter(formData.get("endQuarter"), "结束季度");
+  assertQuarterRange(startQuarter, endQuarter);
+  const workloadPersonDay = parseOptionalFloat(formData.get("workloadPersonDay"));
+  const plan = await findEditablePlan(currentUser, projectId);
+  // 已取消的规划只能「重新打开」后再编辑
+  if (plan.planningStatus === PLANNING_STATUS_CANCELLED) {
+    throw new Error("已取消的规划请先重新打开再编辑");
+  }
+  const owner = await findEditableOwner(currentUser, ownerId, departmentOrgNodeId);
+  const { departmentOrgNodeId: scopeDepartmentOrgNodeId, scopedOrgNodeIds } = await getProjectManagementDepartmentScope(currentUser);
+  const scopeWhere = getProjectManagementScopeWhere(currentUser, scopeDepartmentOrgNodeId, scopedOrgNodeIds);
+  await validateProductGoalIds(productGoalIds, scopeWhere);
+
+  await prisma.$transaction(async (tx) => {
+    await tx.project.update({
+      where: { id: plan.id },
+      data: {
+        title,
+        description,
+        expectedOutcome,
+        startQuarter,
+        endQuarter,
+        ownerId: owner.id,
+        orgNodeId: owner.orgNodeId,
+        needsDevelopment,
+        workloadPersonDay,
+      },
+    });
+    await replaceProjectProductGoals(tx, plan.id, productGoalIds);
+  });
+
+  await writeOperationLog(prisma, {
+    targetType: "PROJECT",
+    targetId: plan.id,
+    targetTitle: title,
+    action: OPERATION_LOG_ACTION_UPDATE,
+    operatorId: currentUser.id,
+    remark: `编辑规划「${title}」`,
+  });
+
+  revalidateQuarterlyWork();
+}
+
+/** 取消规划（PLANNING→CANCELLED）或重新打开（CANCELLED→PLANNING） */
+export async function setPlanCancelled(formData: FormData) {
+  const { currentUser } = await requireManageProjectAndValueTracking();
+  const projectId = requiredString(formData.get("projectId"), "规划");
+  const cancelled = parseRequiredBoolean(formData.get("cancelled"), "操作");
+  const plan = await findEditablePlan(currentUser, projectId);
+  const next = cancelled ? PLANNING_STATUS_CANCELLED : PLANNING_STATUS_PLANNING;
+  if (plan.planningStatus === next) {
+    throw new Error(cancelled ? "该规划已是已取消状态" : "该规划已是规划中状态");
+  }
+  await prisma.project.update({
+    where: { id: plan.id },
+    data: { planningStatus: next },
+  });
+
+  await writeOperationLog(prisma, {
+    targetType: "PROJECT",
+    targetId: plan.id,
+    targetTitle: plan.title,
+    action: OPERATION_LOG_ACTION_UPDATE,
+    operatorId: currentUser.id,
+    remark: cancelled ? `取消规划「${plan.title}」` : `重新打开规划「${plan.title}」`,
+  });
+
+  revalidateQuarterlyWork();
+}
+
+/** 规划确认要做：转项目（PLANNING→PLANNED，状态置 NOT_STARTED，不可逆，之后走项目管理） */
+export async function convertPlanToProject(formData: FormData) {
+  const { currentUser } = await requireManageProjectAndValueTracking();
+  const projectId = requiredString(formData.get("projectId"), "规划");
+  const plan = await findEditablePlan(currentUser, projectId);
+  if (plan.planningStatus === PLANNING_STATUS_CANCELLED) {
+    throw new Error("已取消的规划请先重新打开再转项目");
+  }
+  await prisma.project.update({
+    where: { id: plan.id },
+    data: { planningStatus: PLANNING_STATUS_PLANNED, status: "NOT_STARTED" },
+  });
+
+  await writeOperationLog(prisma, {
+    targetType: "PROJECT",
+    targetId: plan.id,
+    targetTitle: plan.title,
+    action: OPERATION_LOG_ACTION_UPDATE,
+    operatorId: currentUser.id,
+    remark: `规划「${plan.title}」确认要做，转为项目（未启动）`,
+  });
+
+  await emitProjectAssigned(plan.id);
+  revalidateQuarterlyWork();
+}
+
+export async function deletePlan(formData: FormData) {
+  const { currentUser } = await requireManageProjectAndValueTracking();
+  const projectId = requiredString(formData.get("projectId"), "规划");
+  const plan = await findEditablePlan(currentUser, projectId);
+  const requirementCount = await prisma.quarterlyWork.count({
+    where: { projectId: plan.id, deletedAt: null },
+  });
+  if (requirementCount > 0) {
+    throw new Error("该规划下存在需求，请先删除需求后再删除规划");
+  }
+  await prisma.$transaction(async (tx) => {
+    await tx.projectProductGoal.deleteMany({ where: { projectId: plan.id } });
+    await tx.project.delete({ where: { id: plan.id } });
+  });
+
+  await writeOperationLog(prisma, {
+    targetType: "PROJECT",
+    targetId: plan.id,
+    targetTitle: plan.title,
+    action: OPERATION_LOG_ACTION_DELETE,
+    operatorId: currentUser.id,
+    remark: `删除规划「${plan.title}」`,
+  });
 
   revalidateQuarterlyWork();
 }

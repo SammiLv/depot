@@ -8,7 +8,7 @@ export const getCachedEnabledMenus = unstable_cache(
     orderBy: { sortOrder: "asc" },
   }),
   ["enabled-menu-permissions"],
-  { revalidate: 300 },
+  { revalidate: 300, tags: ["menu-permissions"] },
 );
 
 export const getCachedSystemRoleMenus = unstable_cache(
@@ -20,7 +20,7 @@ export const getCachedSystemRoleMenus = unstable_cache(
     },
   }),
   ["system-role-menu-permissions"],
-  { revalidate: 300 },
+  { revalidate: 300, tags: ["menu-permissions"] },
 );
 
 export const getCachedDepartmentRoleMenus = unstable_cache(
@@ -32,5 +32,5 @@ export const getCachedDepartmentRoleMenus = unstable_cache(
     },
   }),
   ["department-role-menu-permissions"],
-  { revalidate: 300 },
+  { revalidate: 300, tags: ["menu-permissions"] },
 );

@@ -147,6 +147,12 @@ enum ProjectStatus {
   CLOSED
 }
 
+enum PlanningStatus {
+  PLANNING
+  PLANNED
+  CANCELLED
+}
+
 enum RiskStatus {
   NORMAL
   SLIGHT_DELAY
@@ -774,6 +780,8 @@ model Project {
   valueTrackStatus  String?
   // 项目关闭原因（关闭状态必填，随编辑弹窗维护）
   closeReason       String?
+  // 规划状态：PLANNING=规划中（仅出现在目标规划页）、PLANNED=已规划（正式项目，含历史回填与直接新建）、CANCELLED=已取消
+  planningStatus    PlanningStatus @default(PLANNED)
   createdById       String
   createdAt         DateTime      @default(now())
   updatedAt         DateTime      @updatedAt
@@ -785,6 +793,7 @@ model Project {
   @@index([ownerId])
   @@index([orgNodeId])
   @@index([status])
+  @@index([planningStatus])
 }
 
 model ProjectProductGoal {

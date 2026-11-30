@@ -1,3 +1,4 @@
+import { revalidateTag } from "next/cache";
 import { RoleType, type OrgPermissionAbilityKey } from "@prisma/client";
 import { prisma } from "@/server/db/prisma";
 import {
@@ -15,7 +16,9 @@ import { removePermissionMatrixIntegrationTestArtifacts } from "@/server/organiz
 const systemMenus = [
   ["dashboard", "首页工作台", "/dashboard", 10, [RoleType.ADMIN, RoleType.DEPARTMENT_MANAGER, RoleType.TEAM_LEADER, RoleType.MEMBER]],
   ["annual-goals", "年度指标", "/annual-goals", 20, [RoleType.ADMIN, RoleType.DEPARTMENT_MANAGER, RoleType.TEAM_LEADER]],
-  ["quarterly-work", "季度工作", "/quarterly-work", 30, [RoleType.ADMIN, RoleType.DEPARTMENT_MANAGER, RoleType.TEAM_LEADER, RoleType.MEMBER]],
+  // 目标 tab 从原「产品管理」拆出为一级菜单「目标规划」，排序插在其前
+  ["goal-planning", "目标规划", "/goal-planning", 25, [RoleType.ADMIN, RoleType.DEPARTMENT_MANAGER, RoleType.TEAM_LEADER, RoleType.MEMBER]],
+  ["quarterly-work", "项目需求", "/quarterly-work", 30, [RoleType.ADMIN, RoleType.DEPARTMENT_MANAGER, RoleType.TEAM_LEADER, RoleType.MEMBER]],
   ["kpi", "KPI 管理", "/kpi", 40, [RoleType.ADMIN, RoleType.DEPARTMENT_MANAGER, RoleType.TEAM_LEADER, RoleType.MEMBER]],
   ["talent", "人才发展", "/talent", 50, [RoleType.ADMIN, RoleType.DEPARTMENT_MANAGER, RoleType.TEAM_LEADER, RoleType.MEMBER]],
   // code 沿用 "todos"（复用既有菜单记录，避免遗留孤儿菜单）；对外展示为「数据统计」，待办改由工作台承载
@@ -69,6 +72,14 @@ async function ensureSystemMenus() {
     }
   }
 }
+
+  // 菜单种子同步后立刻失效菜单权限缓存，避免 unstable_cache 旧数据滞留（300s revalidate 兜底）。
+  // 登录链路在 Next 运行时内生效；一次性脚本（sync-system-bootstrap-once.ts）无 Next 上下文，忽略即可
+  try {
+    revalidateTag("menu-permissions", "max");
+  } catch {
+    // 非 Next 运行时（脚本执行）跳过缓存失效
+  }
 
 // 指标管理默认授权（幂等）：按 annualGoalDefaultPermissionGrants 发系统模板行（orgNodeId=null）
 // + 按部门/组物化行。服务启动与初始化引导都会调用，可重复执行。
