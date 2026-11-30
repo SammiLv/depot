@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import { createPortal } from "react-dom";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { DatePicker as RjDatePicker, DateRangePicker as RjDateRangePicker, Input as RjInput, Popover, Select as RjSelect, Textarea as RjTextarea } from "@rjmart/ui";
-import { Badge, Card, Progress } from "@/components/ui-kit";
+import { Badge, Card } from "@/components/ui-kit";
 import { createProductGoal, createProject, createQuarterlyWork, createValueTrack, backfillQuarterlyWork, deleteProductGoal, deleteProject, deleteQuarterlyWork, deleteValueTrack, submitValueTrack, updateProductGoal, updateProject, updateProjectValue, updateQuarterlyWork } from "@/server/quarterly-work/actions";
 import type { getQuarterlyWorkData } from "@/server/quarterly-work/quarterly-work-query";
 import { matchesDepartmentAndTeamScope } from "@/server/quarterly-work/quarterly-work-period-filters";
@@ -8034,16 +8034,6 @@ export function QuarterlyWorkContent({ data }: Props) {
                               {it.taskResult ? <span className="text-foreground">{it.taskResult}</span> : null}
                               <span className={it.remainingWeeksLabel?.startsWith("逾期") ? "text-destructive" : "text-muted-foreground"}>{it.remainingWeeksLabel ?? "—"}</span>
                             </div>
-                            {it.progress !== undefined && (
-                              <div className="mt-2">
-                                <Progress value={it.progress} tone={c.key === "delayed" ? "warning" : "primary"} />
-                              </div>
-                            )}
-                            {it.delay && (
-                              <div className="mt-2 flex items-center gap-1.5 text-xs text-destructive">
-                                <AlertTriangle className="h-3 w-3" />延期 {it.delay} 周
-                              </div>
-                            )}
                           </div>
                         ))
                       ) : (

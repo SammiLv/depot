@@ -596,38 +596,6 @@ model OrgPermissionGrant {
   @@index([orgNodeId])
 }
 
-model ApprovalInstance {
-  id                String         @id @default(cuid())
-  targetType        String
-  targetId          String
-  title             String
-  submitterId       String
-  currentApproverId String?
-  status            ApprovalStatus @default(DRAFT)
-  submittedAt       DateTime?
-  completedAt       DateTime?
-  createdAt         DateTime       @default(now())
-  updatedAt         DateTime       @updatedAt
-
-  @@index([targetType, targetId])
-  @@index([currentApproverId])
-}
-
-model ApprovalTask {
-  id         String         @id @default(cuid())
-  instanceId String
-  approverId String
-  stepName   String
-  status     ApprovalStatus @default(DRAFT)
-  comment    String?
-  actedAt    DateTime?
-  createdAt  DateTime       @default(now())
-  updatedAt  DateTime       @updatedAt
-
-  @@index([instanceId])
-  @@index([approverId])
-}
-
 model AnnualGoalPlan {
   id                  String               @id @default(cuid())
   year                Int
@@ -893,39 +861,6 @@ model QuarterlyWork {
   @@index([year, quarter])
   @@index([ownerId])
   @@index([orgNodeId])
-}
-
-model MonthlyWorkPlan {
-  id              String     @id @default(cuid())
-  quarterlyWorkId String
-  year            Int
-  month           Int
-  title           String
-  description     String?
-  status          WorkStatus @default(NOT_STARTED)
-  expectedOutcome String?
-  createdAt       DateTime   @default(now())
-  updatedAt       DateTime   @updatedAt
-
-  @@index([quarterlyWorkId])
-}
-
-model WeeklyWorkUpdate {
-  id                String     @id @default(cuid())
-  quarterlyWorkId   String
-  monthlyWorkPlanId String?
-  updaterId         String
-  updateDate        DateTime
-  status            WorkStatus
-  summary           String
-  nextStep          String?
-  riskNote          String?
-  createdAt         DateTime   @default(now())
-  updatedAt         DateTime   @updatedAt
-
-  @@index([quarterlyWorkId])
-  @@index([monthlyWorkPlanId])
-  @@index([updaterId])
 }
 
 model RequirementValueTrack {
