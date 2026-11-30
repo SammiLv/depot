@@ -52,7 +52,7 @@ export default async function QuarterlyWorkPage({ searchParams }: PageProps) {
     const query = next.toString();
     redirect(query ? `/goal-planning?${query}` : "/goal-planning");
   }
-  const selectedYear = parseIntParam(params?.year);
+  const selectedYear = readParam(params?.year) === "all" ? "all" : parseIntParam(params?.year);
   const selectedQuarterRaw = readParam(params?.quarter);
   const selectedQuarter = selectedQuarterRaw === "all" ? "all" : parseIntParam(params?.quarter);
   const viewRaw = readParam(params?.view);

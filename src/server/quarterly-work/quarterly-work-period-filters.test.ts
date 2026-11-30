@@ -11,6 +11,7 @@ import {
   matchesDepartmentAndTeamScope,
   resolveProjectWorkspaceStatusFilterKey,
   workPeriodIncludesQuarter,
+  type ActivePeriod,
 } from "@/server/quarterly-work/quarterly-work-period-filters";
 
 test("resolveProjectWorkspaceStatusFilterKey keeps completed/closed out of delayed bucket", () => {
@@ -102,6 +103,28 @@ test("year all view includes prior-year unfinished work and projects", () => {
   };
   assert.equal(isProjectVisibleInYearAllView(completedProject2025, 2026), false);
   assert.equal(isProjectVisibleInPeriod(completedProject2025, periodAll2026, now), false);
+});
+
+test("all years includes historical projects, work and value tracking", () => {
+  const allYears: ActivePeriod = { year: "all", quarter: "all" };
+  const currentYear: ActivePeriod = { year: 2026, quarter: "all" };
+  const now = new Date(2026, 10, 15);
+  const completedAt = new Date(2024, 5, 20);
+  const work = { year: 2024, quarter: 2, startMonth: 4, endMonth: 6, status: "COMPLETED", completedAt };
+  const project = { startQuarter: "2024-Q1", endQuarter: "2024-Q2", status: "COMPLETED", completedAt };
+  const launchedProject = { status: "LAUNCHED", launchedAt: new Date(2024, 3, 20) };
+  const track = { trackedAt: completedAt, periodStartAt: new Date(2024, 3, 20), deadlineAt: new Date(2024, 6, 27) };
+
+  assert.equal(isQuarterlyWorkVisibleInPeriod(work, currentYear, now), false);
+  assert.equal(isQuarterlyWorkVisibleInPeriod(work, allYears, now), true);
+  assert.equal(isProjectVisibleInPeriod(project, currentYear, now), false);
+  assert.equal(isProjectVisibleInPeriod(project, allYears, now), true);
+  assert.equal(isLaunchedProjectVisibleInPeriod(launchedProject, currentYear, false), false);
+  assert.equal(isLaunchedProjectVisibleInPeriod(launchedProject, allYears, false), true);
+  assert.equal(isLaunchedProjectVisibleInPeriod(launchedProject, allYears, true), false);
+  assert.equal(isValueTrackVisibleInPeriod(track, currentYear), false);
+  assert.equal(isValueTrackVisibleInPeriod(track, allYears), true);
+  assert.equal(isValueTrackVisibleInPeriod({ trackedAt: completedAt }, allYears), true);
 });
 
 test("workPeriodIncludesQuarter intersects month range with calendar quarter", () => {

@@ -381,6 +381,8 @@ export function WorkspaceFilterSelect({
   width,
   value,
   options,
+  ariaLabel,
+  disabled,
   placeholderMuted,
   searchable,
   searchPlaceholder,
@@ -390,6 +392,8 @@ export function WorkspaceFilterSelect({
   width: 228 | 112 | 96;
   value: string;
   options: Array<{ value: string; label: string }>;
+  ariaLabel?: string;
+  disabled?: boolean;
   placeholderMuted?: boolean;
   searchable?: boolean;
   searchPlaceholder?: string;
@@ -469,7 +473,7 @@ export function WorkspaceFilterSelect({
     };
   }, [open]);
 
-  const menu = open && menuPosition ? (
+  const menu = !disabled && open && menuPosition ? (
     <div
       ref={menuRef}
       role="listbox"
@@ -530,10 +534,12 @@ export function WorkspaceFilterSelect({
     >
       <button
         type="button"
-        aria-expanded={open}
+        disabled={disabled}
+        aria-label={ariaLabel ? `${ariaLabel}：${selectedOption?.label ?? ""}` : undefined}
+        aria-expanded={!disabled && open}
         aria-haspopup="listbox"
         onClick={() => setOpen((current) => !current)}
-        className={`flex h-8 w-full items-center rounded-md text-left text-sm outline-none ${
+        className={`flex h-8 w-full items-center rounded-md text-left text-sm outline-none disabled:cursor-not-allowed disabled:opacity-60 ${
           plain
             ? `bg-[#F5F7F9] px-2 pr-7 ${value ? "text-[#181818]" : "text-[#777777]"}`
             : `border border-[#F0F0F0] bg-[#FAFAFA] pl-3 pr-9 ${isPlaceholder ? "text-[#777777]" : "text-[#181818]"}`
