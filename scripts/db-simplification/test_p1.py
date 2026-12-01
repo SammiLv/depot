@@ -61,6 +61,58 @@ def fixture(path, empty=False):
     conn.close()
 
 
+class PreflightDiagnosticsTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory(prefix="depot-p1-diagnostics-")
+        self.addCleanup(self.directory.cleanup)
+        self.path = Path(self.directory.name) / "source.db"
+        fixture(self.path, empty=True)
+
+    def report(self):
+        conn = p1.readonly(self.path)
+        try:
+            return p1.preflight(conn)
+        finally:
+            conn.close()
+
+    def test_extra_column_reports_definition_without_allowing_review(self):
+        with sqlite3.connect(self.path) as conn:
+            conn.execute('ALTER TABLE Project ADD COLUMN deploymentOnly TEXT')
+        report = self.report()
+        self.assertFalse(report["ready"])
+        finding = next(e for e in report["errors"] if e["kind"] == "unsupported_structure")
+        self.assertEqual(finding["table"], "Project")
+        self.assertEqual(finding["details"]["columns"]["extra"], ["deploymentOnly"])
+        self.assertIn("deploymentOnly", finding["details"]["tableSql"]["actual"])
+        self.assertNotIn("deploymentOnly", finding["details"]["tableSql"]["expected"])
+        review = Path(self.directory.name) / "review.json"
+        review.write_text(json.dumps({"sourceDataSha256": report.get("sourceDataSha256"),
+                                      "acceptedFindings": [{"finding": finding, "reason": "test"}]}))
+        with self.assertRaises(ValueError):
+            p1.reviewed(report, review)
+
+    def test_index_difference_is_separate_from_column_or_ddl_difference(self):
+        with sqlite3.connect(self.path) as conn:
+            conn.execute('CREATE INDEX deployment_only_idx ON Project(id)')
+        report = self.report()
+        self.assertFalse(report["ready"])
+        finding = next(e for e in report["errors"] if e["kind"] == "unsupported_structure")
+        self.assertEqual(set(finding["details"]), {"indexes"})
+        self.assertEqual(len(finding["details"]["indexes"]["extra"]), 1)
+        self.assertEqual(finding["details"]["indexes"]["missing"], [])
+
+    def test_history_difference_lists_missing_and_extra_names(self):
+        original = next(iter(p1.SCHEMA["migrations"]))
+        with sqlite3.connect(self.path) as conn:
+            conn.execute('UPDATE _prisma_migrations SET migration_name=? WHERE migration_name=?',
+                         ("deployment_only", original))
+        report = self.report()
+        self.assertFalse(report["ready"])
+        finding = next(e for e in report["errors"] if e["kind"] == "unsupported_migration_history")
+        self.assertEqual(finding["missing"], [original])
+        self.assertEqual(finding["extra"], ["deployment_only"])
+
+
 class ConversionTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

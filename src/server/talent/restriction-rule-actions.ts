@@ -8,6 +8,7 @@ import { prisma } from "@/server/db/prisma";
 import { resolveAuthorizedOrgNodeIds, resolvePermissionCoverage } from "@/server/permissions/permission-resolver";
 import { orgPermissionModuleKeys, talentAbilityKeys } from "@/server/permissions/permission-constants";
 import { validateRestrictionRuleRevision, type RuleOutputInput } from "./restriction-rule-domain";
+import { projectReviewTemplateConfig } from "./review-template-config";
 import { kpiRatingBandOptions, talentGradeThresholdOptions } from "./configured-level-options";
 import { parseIncidentLevelOptions } from "./incident-level-config";
 
@@ -106,7 +107,7 @@ async function fieldWithDepartmentOptions<T extends { source: TalentRuleCategory
       orderBy: [{ publishedAt: "desc" }, { updatedAt: "desc" }],
     });
     if (!activeTemplate) throw new Error("当前部门尚未发布人才盘点模型");
-    const thresholds = await prisma.talentGradeThreshold.findMany({ where: { templateVersionId: activeTemplate.id }, orderBy: { sortOrder: "asc" } });
+    const thresholds = projectReviewTemplateConfig(activeTemplate).thresholds;
     options = talentGradeThresholdOptions(thresholds);
     configurationName = "人才盘点模型等级区间";
   } else {

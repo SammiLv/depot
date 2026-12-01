@@ -1,3 +1,4 @@
+import { projectReviewTemplateConfig } from "./review-template-config";
 import type { RoleType } from "@prisma/client";
 import { prisma } from "@/server/db/prisma";
 import { resolveAuthorizedOrgNodeIds } from "@/server/permissions/permission-resolver";
@@ -40,9 +41,8 @@ export async function getTalentDecisionRuleConfiguration(currentUser: Viewer) {
     ...restrictionRules.map((rule) => rule.createdById),
     ...restrictionRuleRevisions.flatMap((revision) => [revision.createdById, revision.publishedById].filter((id): id is string => Boolean(id))),
   ])];
-  const [kpiBands, talentReviewThresholds, restrictionRuleConditions, restrictionRuleOutputs, restrictionRuleUsers] = await Promise.all([
+  const [kpiBands, restrictionRuleConditions, restrictionRuleOutputs, restrictionRuleUsers] = await Promise.all([
     prisma.kpiRatingBand.findMany({ where: { ruleVersionId: { in: kpiRuleVersions.map((row) => row.id) } }, orderBy: [{ ruleVersionId: "asc" }, { sortOrder: "asc" }] }),
-    prisma.talentGradeThreshold.findMany({ where: { templateVersionId: { in: talentReviewTemplates.map((row) => row.id) } }, orderBy: [{ templateVersionId: "asc" }, { sortOrder: "asc" }] }),
     restrictionRevisionIds.length
       ? prisma.talentRestrictionRuleCondition.findMany({ where: { revisionId: { in: restrictionRevisionIds } } })
       : Promise.resolve([]),
@@ -53,6 +53,7 @@ export async function getTalentDecisionRuleConfiguration(currentUser: Viewer) {
       ? prisma.user.findMany({ where: { id: { in: restrictionUserIds } }, select: { id: true, name: true } })
       : Promise.resolve([]),
   ]);
+  const talentReviewThresholds = talentReviewTemplates.flatMap((template) => projectReviewTemplateConfig(template).thresholds);
   const incidentLevelOptionsByDepartment = departments.map((department) => {
     const activeVersion = incidentRuleVersions
       .filter((version) => version.departmentOrgNodeId === department.id && version.status === "ACTIVE")

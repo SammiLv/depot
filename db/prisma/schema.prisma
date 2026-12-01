@@ -1332,6 +1332,11 @@ model PromotionPath {
 }
 
 model TalentReviewTemplateVersion {
+  ratingOptionsConfig  Json @default("[]")
+  gradeThresholdsConfig Json @default("[]")
+  nineBoxRulesConfig   Json @default("[]")
+  configFormatVersion  Int  @default(1)
+  configRevision       Int  @default(0)
   id                  String              @id @default(cuid())
   code                String
   name                String
@@ -1362,53 +1367,6 @@ model TalentReviewDimension {
   maxScore          Float    @default(5)
   sortOrder         Int      @default(0)
   isRequired        Boolean  @default(true)
-  createdAt         DateTime @default(now())
-  updatedAt         DateTime @updatedAt
-
-  @@unique([templateVersionId, code])
-  @@index([templateVersionId, sortOrder])
-}
-
-model TalentRatingOption {
-  id                String   @id @default(cuid())
-  templateVersionId String
-  code              String
-  label             String
-  numericScore      Float
-  sortOrder         Int      @default(0)
-  createdAt         DateTime @default(now())
-  updatedAt         DateTime @updatedAt
-
-  @@unique([templateVersionId, code])
-  @@index([templateVersionId, sortOrder])
-}
-
-model TalentGradeThreshold {
-  id                String   @id @default(cuid())
-  templateVersionId String
-  gradeCode         String
-  label             String
-  minScore          Float
-  maxScore          Float
-  sortOrder         Int      @default(0)
-  createdAt         DateTime @default(now())
-  updatedAt         DateTime @updatedAt
-
-  @@unique([templateVersionId, gradeCode])
-  @@index([templateVersionId, sortOrder])
-}
-
-model TalentNineBoxRule {
-  id                String   @id @default(cuid())
-  templateVersionId String
-  code              String
-  label             String
-  potentialMin      Float
-  potentialMax      Float
-  performanceMin    Float
-  performanceMax    Float
-  colorToken        String
-  sortOrder         Int      @default(0)
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt
 

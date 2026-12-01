@@ -1,3 +1,4 @@
+import { projectReviewTemplateConfig } from "./review-template-config";
 import type { RoleType } from "@prisma/client";
 import { prisma } from "@/server/db/prisma";
 import { resolvePermissionCoverage, type ResolvedPermissionCoverage } from "@/server/permissions/permission-resolver";
@@ -24,12 +25,11 @@ export async function getTalentReviewConfig(viewer: Viewer) {
   const departments = await authorizedDepartments(viewer, talentAbilityKeys.viewConfig);
   const templates = await prisma.talentReviewTemplateVersion.findMany({ where: { departmentOrgNodeId: { in: departments.map((row) => row.id) }, deletedAt: null }, orderBy: [{ createdAt: "desc" }] });
   const templateIds = templates.map((row) => row.id);
-  const [dimensions, ratings, thresholds, nineBoxRules] = await Promise.all([
-    prisma.talentReviewDimension.findMany({ where: { templateVersionId: { in: templateIds } }, orderBy: { sortOrder: "asc" } }),
-    prisma.talentRatingOption.findMany({ where: { templateVersionId: { in: templateIds } }, orderBy: { sortOrder: "asc" } }),
-    prisma.talentGradeThreshold.findMany({ where: { templateVersionId: { in: templateIds } }, orderBy: { sortOrder: "asc" } }),
-    prisma.talentNineBoxRule.findMany({ where: { templateVersionId: { in: templateIds } }, orderBy: { sortOrder: "asc" } }),
-  ]);
+  const dimensions = await prisma.talentReviewDimension.findMany({ where: { templateVersionId: { in: templateIds } }, orderBy: { sortOrder: "asc" } });
+  const configs = templates.map(projectReviewTemplateConfig);
+  const ratings = configs.flatMap((item) => item.ratings);
+  const thresholds = configs.flatMap((item) => item.thresholds);
+  const nineBoxRules = configs.flatMap((item) => item.nineBoxRules);
   return { departments, templates, dimensions, ratings, thresholds, nineBoxRules };
 }
 
@@ -120,14 +120,16 @@ export async function getTalentReviewCycleDetails(viewer: Viewer, cycleIds: stri
   const templateVersionIds = [...new Set(cycles.map((row) => row.templateVersionId))];
   const scoped = !(viewPermission.hasAllAccess || viewPermission.hasSubtreeAccess);
   const selfOnly = isSelfOnlyView(viewPermission);
-  const [templates, dimensions, ratings, thresholds, nineBoxRules, allParticipants] = await Promise.all([
+  const [templates, dimensions, allParticipants] = await Promise.all([
     prisma.talentReviewTemplateVersion.findMany({ where: { id: { in: templateVersionIds } } }),
     prisma.talentReviewDimension.findMany({ where: { templateVersionId: { in: templateVersionIds } }, orderBy: { sortOrder: "asc" } }),
-    prisma.talentRatingOption.findMany({ where: { templateVersionId: { in: templateVersionIds } }, orderBy: { sortOrder: "asc" } }),
-    prisma.talentGradeThreshold.findMany({ where: { templateVersionId: { in: templateVersionIds } }, orderBy: { sortOrder: "asc" } }),
-    prisma.talentNineBoxRule.findMany({ where: { templateVersionId: { in: templateVersionIds } }, orderBy: { sortOrder: "asc" } }),
     prisma.talentReviewParticipant.findMany({ where: { cycleId: { in: cycles.map((row) => row.id) } }, orderBy: { createdAt: "asc" } }),
   ]);
+
+  const configs = templates.map(projectReviewTemplateConfig);
+  const ratings = configs.flatMap((item) => item.ratings);
+  const thresholds = configs.flatMap((item) => item.thresholds);
+  const nineBoxRules = configs.flatMap((item) => item.nineBoxRules);
 
   // 组织范围过滤放在内存中：历史导入数据可能没有 orgNodeIdSnapshot，需回退到用户当前所属组织
   const orgByUserId = scoped

@@ -93,6 +93,31 @@ def index_shape(conn, table):
     return sorted(sql_tokens(r[0]) for r in conn.execute("SELECT sql FROM sqlite_master WHERE type='index' AND tbl_name=? AND sql IS NOT NULL", (table,)))
 
 
+def structure_difference(conn, table, spec):
+    expected_columns = {c[0]: c[1:] for c in spec["columns"]}
+    actual_columns = {c[0]: c[1:] for c in column_shape(conn, table)}
+    actual_sql = table_sql(conn, table)
+    actual_indexes = index_shape(conn, table)
+    expected_indexes = sorted(map(sql_tokens, spec["indexes"]))
+    details = {}
+    if actual_columns != expected_columns:
+        details["columns"] = {
+            "missing": sorted(expected_columns.keys() - actual_columns.keys()),
+            "extra": sorted(actual_columns.keys() - expected_columns.keys()),
+            "changed": {name: {"expected": expected_columns[name], "actual": actual_columns[name]}
+                        for name in sorted(expected_columns.keys() & actual_columns.keys())
+                        if expected_columns[name] != actual_columns[name]},
+        }
+    if sql_tokens(actual_sql) != sql_tokens(spec["sql"]):
+        details["tableSql"] = {"expected": spec["sql"], "actual": actual_sql}
+    if actual_indexes != expected_indexes:
+        details["indexes"] = {
+            "missing": [i for i in expected_indexes if i not in actual_indexes],
+            "extra": [i for i in actual_indexes if i not in expected_indexes],
+        }
+    return details
+
+
 def data_fingerprint(conn):
     return digest({t: ordered(rows(conn, t)) for t in sorted(tables(conn) | {"_prisma_migrations"})})
 
@@ -140,10 +165,9 @@ def preflight(conn):
         errors.append({"kind": "unsupported_views_or_triggers", "objects": objects})
     for table in sorted(names & expected):
         spec = SCHEMA["tables"][table]
-        if (column_shape(conn, table) != sorted(spec["columns"], key=lambda r: r[0]) or
-                sql_tokens(table_sql(conn, table)) != sql_tokens(spec["sql"]) or
-                index_shape(conn, table) != sorted(map(sql_tokens, spec["indexes"]))):
-            errors.append({"kind": "unsupported_structure", "table": table})
+        details = structure_difference(conn, table, spec)
+        if details:
+            errors.append({"kind": "unsupported_structure", "table": table, "details": details})
     integrity = [r[0] for r in conn.execute("PRAGMA integrity_check")]
     if integrity != ["ok"]:
         errors.append({"kind": "integrity_check", "details": integrity})
@@ -159,7 +183,9 @@ def preflight(conn):
         if any(not r["finished_at"] and not r["rolled_back_at"] for r in history):
             errors.append({"kind": "unfinished_migration"})
         if set(applied) != set(SCHEMA["migrations"]):
-            errors.append({"kind": "unsupported_migration_history"})
+            errors.append({"kind": "unsupported_migration_history",
+                           "missing": sorted(set(SCHEMA["migrations"]) - set(applied)),
+                           "extra": sorted(set(applied) - set(SCHEMA["migrations"]))})
         changed = sorted(n for n, r in applied.items() if r["checksum"] != SCHEMA["migrations"].get(n))
         if changed:
             errors.append({"kind": "migration_checksum_mismatch", "migrations": changed})

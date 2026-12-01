@@ -3,7 +3,7 @@
 import { useActionState, useEffect, useState } from "react";
 import { deleteTalentReviewTemplateWithState } from "@/server/talent/review-actions";
 
-export function DeleteDraftTemplateDialog({ id, name }: { id: string; name: string }) {
+export function DeleteDraftTemplateDialog({ id, name, expectedRevision }: { id: string; name: string; expectedRevision: number }) {
   const [open, setOpen] = useState(false);
   const [state, action, pending] = useActionState(deleteTalentReviewTemplateWithState, {
     status: "idle" as const,
@@ -44,6 +44,7 @@ export function DeleteDraftTemplateDialog({ id, name }: { id: string; name: stri
               </button>
               <form action={action}>
                 <input type="hidden" name="id" value={id} />
+                <input type="hidden" name="expectedRevision" value={expectedRevision} />
                 <button
                   type="submit"
                   disabled={pending}
