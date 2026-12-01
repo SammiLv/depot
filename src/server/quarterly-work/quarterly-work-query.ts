@@ -1607,7 +1607,7 @@ export async function getQuarterlyWorkData(currentUser: DataScopeInput, options?
       .map(toValueOverviewItem),
     valueTrackItems,
     goalNavigationItems,
-    // 规划 tab 数据集：全部行（含已规划），由前端状态 pill 控制默认隐藏已规划
+    // 规划 tab 数据集含三种规划状态；进入该 tab 时前端默认只展示「规划中」
     planWorkspaceItems: rawProjects
       .filter((project) => isPlanningRecord(project.planningStatus))
       .map((project) => ({ ...toProjectBoardItem(project), planningStatus: project.planningStatus })),

@@ -58,8 +58,8 @@ export function GoalPlanningContent({ data }: Props) {
   // 规划（plan，默认）/ 目标（goal）两个 tab，与 URL panel 参数同步
   const [entityTab, setEntityTab] = useState<"goal" | "plan">(data.workspaceFilters.panel === "goal" ? "goal" : "plan");
   const [goalStatusFilter, setGoalStatusFilter] = useState<GoalStatusKey[]>([]);
-  // 规划状态筛选：默认（空数组）= 规划中 + 已取消，不含已规划；「已规划」pill 手工点上后恢复展示
-  const [planStatusFilter, setPlanStatusFilter] = useState<PlanningStatusValue[]>([]);
+  // 空数组 = 全部（三种规划状态都展示）。进入规划 tab 时默认选中「规划中」。
+  const [planStatusFilter, setPlanStatusFilter] = useState<PlanningStatusValue[]>([PLANNING_STATUS_PLANNING]);
   const activeView = data.workspaceFilters.view === "list" ? "list" : "card";
   const [viewMode, setViewMode] = useState<"card" | "list">(activeView);
   useEffect(() => {
@@ -132,16 +132,11 @@ export function GoalPlanningContent({ data }: Props) {
 
   const planItems = useMemo(() => data.planWorkspaceItems, [data.planWorkspaceItems]);
   const planCounts = useMemo(() => {
-    const counts = { all: 0, PLANNING: 0, PLANNED: 0, CANCELLED: 0 };
+    const counts = { all: planItems.length, PLANNING: 0, PLANNED: 0, CANCELLED: 0 };
     for (const plan of planItems) {
-      if (plan.planningStatus === PLANNING_STATUS_PLANNED) {
-        counts.PLANNED += 1;
-      } else {
-        // 「全部」= 规划中 + 已取消（默认不含已规划）
-        counts.all += 1;
-        if (plan.planningStatus === PLANNING_STATUS_PLANNING) counts.PLANNING += 1;
-        if (plan.planningStatus === PLANNING_STATUS_CANCELLED) counts.CANCELLED += 1;
-      }
+      if (plan.planningStatus === PLANNING_STATUS_PLANNING) counts.PLANNING += 1;
+      if (plan.planningStatus === PLANNING_STATUS_PLANNED) counts.PLANNED += 1;
+      if (plan.planningStatus === PLANNING_STATUS_CANCELLED) counts.CANCELLED += 1;
     }
     return counts;
   }, [planItems]);
@@ -151,8 +146,6 @@ export function GoalPlanningContent({ data }: Props) {
     const teamId = data.workspaceFilters.teamId && data.workspaceFilters.teamId !== "all" ? data.workspaceFilters.teamId : null;
     const orgNodeId = data.workspaceFilters.orgNodeId ?? null;
     return planItems.filter((plan) => {
-      // 默认隐藏已规划；pill 选中后按选中集展示
-      if (planStatusFilter.length === 0 && plan.planningStatus === PLANNING_STATUS_PLANNED) return false;
       if (planStatusFilter.length > 0 && !planStatusFilter.includes(plan.planningStatus)) return false;
       if (orgNodeId && plan.departmentOrgNodeId !== orgNodeId && plan.teamOrgNodeId !== orgNodeId) return false;
       if (teamId && plan.teamOrgNodeId !== teamId) return false;
@@ -328,6 +321,9 @@ export function GoalPlanningContent({ data }: Props) {
               onChange={(value) => {
                 const nextTab = value as "goal" | "plan";
                 setEntityTab(nextTab);
+                if (nextTab === "plan") {
+                  setPlanStatusFilter([PLANNING_STATUS_PLANNING]);
+                }
                 updateWorkspaceFilters({ panel: nextTab === "goal" ? "goal" : null });
               }}
             />
@@ -412,7 +408,7 @@ export function GoalPlanningContent({ data }: Props) {
                     <button
                       key={item.key}
                       type="button"
-                      data-tip={item.key === "all" ? "点击「全部」，取消选中其他状态（默认不含已规划）" : "点击 选中/反选，shift + 点击 多选"}
+                      data-tip={item.key === "all" ? "点击「全部」，展示全部规划状态" : "点击 选中/反选，shift + 点击 多选"}
                       onClick={(event) => setPlanStatusFilter(item.key === "all" ? [] : event.shiftKey ? toggleFilterKey(planStatusFilter, item.key) : plainStatusSelection(planStatusFilter, item.key))}
                       className={`status-pill-tip flex h-[46px] w-full items-center rounded-xl border px-3 text-left text-sm transition focus:outline-none ${
                         active
