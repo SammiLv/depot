@@ -37,7 +37,7 @@ export function isFormalProject(planningStatus: string): boolean {
   return planningStatus === PLANNING_STATUS_PLANNED;
 }
 
-/** 是否出现在规划 tab 数据集（三值全含，由前端状态 pill 控制默认隐藏已规划） */
+/** 是否出现在规划 tab 数据集（三种规划状态都包含） */
 export function isPlanningRecord(planningStatus: string): boolean {
   return (PLANNING_STATUSES as readonly string[]).includes(planningStatus);
 }
