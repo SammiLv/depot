@@ -21,6 +21,8 @@
     "test:kpi": "node --import tsx --test src/server/kpi/*.test.ts",
     "test:quarterly-work": "node --import tsx --test src/server/quarterly-work/*.test.ts",
     "test:talent": "node --import tsx --test src/server/talent/*.test.ts",
+    "test:db-simplification": "python3 -B -m unittest discover -s scripts/db-simplification -p 'test_*.py' -v",
+    "db:simplify:p1": "python3 -B scripts/db-simplification/p1.py",
     "postinstall": "prisma generate --schema db/prisma/schema.prisma",
     "prisma:generate": "prisma generate --schema db/prisma/schema.prisma",
     "prisma:migrate": "prisma migrate dev --schema db/prisma/schema.prisma",

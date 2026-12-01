@@ -340,11 +340,6 @@ enum BusinessAssessmentScoringType {
   GRADE
 }
 
-enum BusinessAssessmentPassingScopeType {
-  ORG_NODE
-  USER
-}
-
 enum BusinessAssessmentAttemptResult {
   INITIAL_PASS
   RETEST_PASS
@@ -548,37 +543,6 @@ model RoleMenuPermission {
   @@unique([scopeType, departmentOrgNodeId, roleType, menuPermissionId])
   @@index([scopeType, departmentOrgNodeId])
   @@index([menuPermissionId])
-}
-
-// 已废弃（2026-08-24 指标管理权限收归 OrgPermissionGrant 模型，moduleKey=ANNUAL_GOAL）：
-// 运行时与权限矩阵均不再读写，仅保留历史数据可读，待「角色可配置」里程碑评估删表。
-model AnnualGoalPermission {
-  id                    String                     @id @default(cuid())
-  code                  String                     @unique
-  name                  String
-  description           String
-  sortOrder             Int                        @default(0)
-  createdAt             DateTime                   @default(now())
-  updatedAt             DateTime                   @updatedAt
-  roleAnnualPermissions RoleAnnualGoalPermission[]
-}
-
-// 已废弃：同 AnnualGoalPermission，仅保留历史数据可读。
-model RoleAnnualGoalPermission {
-  id                     String              @id @default(cuid())
-  scopeType              PermissionScopeType @default(SYSTEM)
-  departmentOrgNodeId    String              @default("")
-  roleType               RoleType
-  annualGoalPermissionId String
-  allowed                Boolean             @default(true)
-  createdAt              DateTime            @default(now())
-  updatedAt              DateTime            @updatedAt
-
-  annualGoalPermission AnnualGoalPermission @relation(fields: [annualGoalPermissionId], references: [id])
-
-  @@unique([scopeType, departmentOrgNodeId, roleType, annualGoalPermissionId])
-  @@index([scopeType, departmentOrgNodeId])
-  @@index([annualGoalPermissionId])
 }
 
 model OrgPermissionGrant {
@@ -1549,7 +1513,6 @@ model BusinessAssessmentCycle {
   /// 本次业务考核统一使用的考试时间段；所有员工和科目共享。
   assessmentStartDate  DateTime?
   assessmentEndDate    DateTime?
-  ruleId               String?
   createdById          String
   confirmedById        String?
   confirmedAt          DateTime?
@@ -1559,61 +1522,6 @@ model BusinessAssessmentCycle {
 
   @@unique([departmentOrgNodeId, year, quarter])
   @@index([status, deletedAt])
-}
-
-model BusinessAssessmentRule {
-  id                  String                        @id @default(cuid())
-  scopeKey            String                        @unique @default("GLOBAL")
-  totalKpiScore       Float                         @default(6)
-  allocationMode      String                        @default("EQUAL")
-  initialPassPercent  Float                         @default(100)
-  retestPassPercent   Float                         @default(50)
-  finalFailPercent    Float                         @default(0)
-  defaultScoringType  BusinessAssessmentScoringType @default(NUMERIC)
-  passingNumericScore Float                         @default(80)
-  requiredGradeCode   String                        @default("A")
-  departmentOrgNodeId String?
-  year                Int?
-  quarter             Int?
-  name                String                        @default("业务考核规则")
-  version             Int                           @default(1)
-  status              TalentRecordStatus            @default(DRAFT)
-  publishedById       String?
-  publishedAt         DateTime?
-  deletedAt           DateTime?
-  updatedById         String?
-  createdAt           DateTime                      @default(now())
-  updatedAt           DateTime                      @updatedAt
-}
-
-model BusinessAssessmentRuleSubject {
-  id          String                        @id @default(cuid())
-  ruleId      String
-  code        String
-  name        String
-  scoringType BusinessAssessmentScoringType
-  sortOrder   Int                           @default(0)
-  createdAt   DateTime                      @default(now())
-  updatedAt   DateTime                      @updatedAt
-
-  @@unique([ruleId, code])
-  @@index([ruleId, sortOrder])
-}
-
-model BusinessAssessmentPassingStandard {
-  id                  String                             @id @default(cuid())
-  scopeType           BusinessAssessmentPassingScopeType
-  scopeId             String
-  ruleSubjectId       String?
-  scoringType         BusinessAssessmentScoringType
-  passingNumericScore Float?
-  requiredGradeCode   String?
-  updatedById         String?
-  createdAt           DateTime                           @default(now())
-  updatedAt           DateTime                           @updatedAt
-
-  @@unique([ruleSubjectId, scopeType, scopeId])
-  @@index([ruleSubjectId, scopeType, scopeId])
 }
 
 model BusinessAssessmentSubject {

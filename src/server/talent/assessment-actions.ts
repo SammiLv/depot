@@ -187,7 +187,6 @@ export async function createBusinessAssessmentCycleInlineWithState(
         name: `${year}年Q${quarter}业务考核`,
         departmentOrgNodeId,
         createdById: user.id,
-        ruleId: null,
         totalKpiScore,
         initialPassPercent,
         retestPassPercent,
