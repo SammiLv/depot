@@ -24,14 +24,15 @@ def insert(conn, table, **data):
     conn.execute("INSERT INTO " + p1.quote(table) + " (" + ",".join(map(p1.quote, data)) + ") VALUES (" + ",".join("?" for _ in data) + ")", list(data.values()))
 
 
-def fixture(path, empty=False):
+def fixture(path, empty=False, baseline=None):
+    schema = baseline if baseline is not None else p1.SCHEMA
     conn = sqlite3.connect(path)
-    for item in p1.SCHEMA["tables"].values():
+    for item in schema["tables"].values():
         conn.execute(item["sql"])
         for index in item["indexes"]:
             conn.execute(index)
-    conn.execute(p1.SCHEMA["migrationTableSql"])
-    for i, (name, checksum) in enumerate(p1.SCHEMA["migrations"].items()):
+    conn.execute(schema["migrationTableSql"])
+    for i, (name, checksum) in enumerate(schema["migrations"].items()):
         conn.execute('INSERT INTO _prisma_migrations (id,checksum,migration_name,started_at,finished_at,applied_steps_count) VALUES (?,?,?,?,?,1)',
                      (str(i), checksum, name, "2026-12-01T00:00:00Z", "2026-12-01T00:00:01Z"))
     if not empty:

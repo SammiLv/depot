@@ -1,6 +1,6 @@
 # P0＋P1 SQLite 操作说明
 
-本工具只读源库，在新文件中进行转换，不原地删表、不清空已有目标、不自动切换应用数据库。适用结构为 `source-v1.json` 描述的 92 表 SQLite 基线，目标为 P1 的 87 表结构；记录数、ID 和空表状态不固定。MySQL、Docker 和后续批次不在本工具范围。
+本工具只读源库，在新文件中进行转换，不原地删表、不清空已有目标、不自动切换应用数据库。支持下述两份经过审核的 92 表 SQLite 源基线，目标均为 P1 的 87 表结构；记录数、ID 和空表状态不固定。MySQL、Docker 和后续批次不在本工具范围。
 
 需要项目已安装的 Node、pnpm、Prisma，以及 Python 3.9+（仅标准库）。从项目根目录执行。现网必须先停应用、调度器及所有其他写入，再取一致性快照；不能仅复制存在 WAL 的主 `.db` 文件。以下命令是未来经授权后的操作方法，本次交付不表示已在现网执行。
 
@@ -10,12 +10,36 @@
 | --- | --- |
 | `p1.py` | 一致性快照、只读预检、归档准备、空目标转换与逐表校验 |
 | `source-v1.json` | 无业务数据的版本化 DDL、索引、列、迁移文件校验值，以及全部 92 张表的去向 |
+| `source-production-v1.json` | 现网独立源基线，继承本地基线并明确覆盖 11 张已审核的表定义；不包含业务记录，不改写迁移校验基线 |
 | `references-v1.json` | P1 改造前的全仓模型／delegate 引用定位；JSON、SQL 和多态对象另行语义检查 |
 | `p1-migrations/20261201100000_p1_retire_legacy_models/migration.sql` | 收缩迁移，保留已应用历史，使用 Prisma `migrate deploy` 执行 |
 | `permission-snapshot.ts` | 在隔离副本调用真实权限解析器及年度指标、考核页面查询，用于前后比较 |
 | `test_p1.py` | 合成数据下的数据库及应用集成测试 |
+| `test_production_p1.py` | 合成现网结构下的转换、基线隔离及缺失物理外键的逻辑关联保护测试 |
 
 收缩迁移刻意放在默认 `db/prisma/migrations/` 之外。普通部署仅发布兼容代码，不会自动删表。执行转换时，工具把未修改的历史迁移及本批收缩迁移组合为独立迁移集，并由 Prisma 记录真实执行历史，不伪造已应用记录。不能将该收缩 SQL 直接塞进普通更新包提前执行。
+
+## 选择现网源基线
+
+默认仍为 `--baseline local-v1`，沿用原本地基线。2026-12-01 收到的现网副本应在 `preflight`、`prepare`、`import`、`validate` 各步骤显式使用 `--baseline production-v1`。不自动识别、不修改原 `source-v1.json`，未知结构仍阻断。
+
+现网基线记录了真实 DDL：部分列顺序／引号、布尔默认值 `false`、旧 `Project.productGoalId` 列，以及 `PersonalKpi`、`PersonalKpiActionLog`、`KpiRatingAdjustmentLog` 缺少的三项外键声明。本批只退役原定五张旧表及周期 `ruleId`，保留以上已有差异和旧列的全部值，不自动补外键或清理该列。额外检查这三项逻辑关联，发现孤儿（含必填关联为空字符串）即停止；不能用物理外键不存在来规避关联检查。
+
+因此，生产基线的 `ready: true` 表示本批归档、数据与结构保留验证通过，不表示目标与 Prisma schema 零差异。目标的 `preservedSchemaDifferences` 明确列出上述四张表；若要求消除这些既有差异，须另行实施校准及回归，不能直接执行 `migrate diff` 生成的删列／重建 SQL。原本地基线的零差异验收要求不变。
+
+现网尚有 `20260920150000_add_kpi_score_direction` 的旧 checksum：本次已与 Git 提交 `00a9efd` 中迁移文件的 UTF-8/CRLF 字节精确匹配；该文件与当前版本只改了回填说明注释，执行 SQL 相同。它仍默认阻断，按下面既有 `--review` 机制审核；不能直接覆盖基线里的迁移校验值。每个新快照须重新绑定审核文件。
+
+Windows 现网预检示例（路径改为当次冻结快照和新报告路径；不要省略基线参数）：
+
+```powershell
+py -3 -B scripts/db-simplification/p1.py preflight --baseline production-v1 --source "C:\appdeploy\depot\db\backups\NEW-RUN\source.db" --output "C:\appdeploy\depot\db\backups\NEW-RUN\preflight.json"
+```
+
+如仅剩已审核的旧 checksum，生成绑定本次指纹的 `review.json` 后，使用新的报告路径重跑上述命令并加 `--review "C:\appdeploy\depot\db\backups\NEW-RUN\review.json"`；后续 `prepare`／`import` 同样携带基线和审核参数。`validate` 携带同一基线及对应归档。
+
+2026-12-01 现网副本本地演练：收到主库及 WAL 后，先复制到受控目录，再以 SQLite backup API 合并已提交 WAL，源为 92 表、6,965 条业务记录。经上述 checksum 审核后预检通过；隔离目标为 87 表、6,939 条保留记录，旧五表 26 条全部归档。保留数据逐行、DDL／索引／外键定义及原始 103 条迁移历史验证通过，目标仅新增一条真实 P1 执行记录；完整性、物理与补充逻辑关联检查通过。恢复副本逻辑数据与源相同，冻结源及用户提供的三个文件未改动。
+
+35 项数据库测试通过，现网副本转换前后 84 组用户／角色及组织组合的实际权限、年度目标与各有数据年份的考核页面服务查询完全一致。未做浏览器人工验收，也未执行现网切换。输入文件在现网的原始复制是否同一停写时刻不可由本地文件证明；正式操作须重新停写并取一致性快照，重做预检与指纹审核。详细数据、归档、`review.json`、校验来源证据及 `acceptance-summary.json` 均在已忽略的 `db/backups/prod-p1-20261201/`，不提交业务数据。
 
 ## 第一阶段：兼容代码与归档准备
 

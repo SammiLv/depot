@@ -14,7 +14,8 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
-SCHEMA = json.loads((HERE / "source-v1.json").read_text(encoding="utf-8"))
+BASELINES = {"local-v1": "source-v1.json", "production-v1": "source-production-v1.json"}
+SCHEMA = json.loads((HERE / BASELINES["local-v1"]).read_text(encoding="utf-8"))
 RETIRED = {name for name, spec in SCHEMA["tables"].items() if spec["p1"] == "archive"}
 MIGRATION = "20261201100000_p1_retire_legacy_models"
 PERMISSIONS = {
@@ -24,6 +25,20 @@ PERMISSIONS = {
     "annualGoal.editTeamPlans": "EDIT_ANNUAL_GOAL_TEAM_PLANS",
     "annualGoal.updateProgress": "UPDATE_ANNUAL_GOAL_PROGRESS",
 }
+
+
+def load_baseline(name):
+    schema = json.loads((HERE / BASELINES[name]).read_text(encoding="utf-8"))
+    if name != "local-v1":
+        if schema.pop("extends", None) != "local-v1":
+            raise ValueError("Production baseline must extend the reviewed local baseline")
+        overrides = schema.pop("tableOverrides")
+        if set(overrides) - set(SCHEMA["tables"]):
+            raise ValueError("Production baseline cannot introduce unreviewed tables")
+        schema = {**SCHEMA, **schema, "tables": {**SCHEMA["tables"], **overrides}}
+    if {t for t, s in schema["tables"].items() if s["p1"] == "archive"} != RETIRED:
+        raise ValueError("Baseline must preserve the reviewed P1 retirement scope")
+    return schema
 
 
 def quote(name):
@@ -177,16 +192,17 @@ def permission_review(conn):
             "currentGrantCount": len(grants), "comparisons": comparisons}
 
 
-def preflight(conn):
+def preflight(conn, baseline=None):
+    schema = baseline if baseline is not None else SCHEMA
     errors, names = [], tables(conn)
-    expected = set(SCHEMA["tables"])
+    expected = set(schema["tables"])
     if names != expected:
         errors.append({"kind": "unsupported_tables", "missing": sorted(expected - names), "extra": sorted(names - expected)})
     objects = [dict(r) for r in conn.execute("SELECT type,name FROM sqlite_master WHERE type IN ('trigger','view') ORDER BY type,name")]
     if objects:
         errors.append({"kind": "unsupported_views_or_triggers", "objects": objects})
     for table in sorted(names & expected):
-        spec = SCHEMA["tables"][table]
+        spec = schema["tables"][table]
         details = structure_difference(conn, table, spec)
         if details:
             errors.append({"kind": "unsupported_structure", "table": table, "details": details})
@@ -204,18 +220,18 @@ def preflight(conn):
         applied = {r["migration_name"]: r for r in history if r["finished_at"] and not r["rolled_back_at"]}
         if any(not r["finished_at"] and not r["rolled_back_at"] for r in history):
             errors.append({"kind": "unfinished_migration"})
-        if set(applied) != set(SCHEMA["migrations"]):
+        if set(applied) != set(schema["migrations"]):
             errors.append({"kind": "unsupported_migration_history",
-                           "missing": sorted(set(SCHEMA["migrations"]) - set(applied)),
-                           "extra": sorted(set(applied) - set(SCHEMA["migrations"]))})
+                           "missing": sorted(set(schema["migrations"]) - set(applied)),
+                           "extra": sorted(set(applied) - set(schema["migrations"]))})
         changed = sorted(n for n, r in applied.items()
-                         if not historical_checksum_matches(n, r["checksum"], SCHEMA["migrations"].get(n)))
+                         if not historical_checksum_matches(n, r["checksum"], schema["migrations"].get(n)))
         if changed:
             errors.append({"kind": "migration_checksum_mismatch", "migrations": changed})
-    report = {"formatVersion": 1, "sourceVersion": SCHEMA["version"], "targetVersion": SCHEMA["target"],
+    report = {"formatVersion": 1, "sourceVersion": schema["version"], "targetVersion": schema["target"],
               "tables": {t: {"count": conn.execute("SELECT count(*) FROM " + quote(t)).fetchone()[0],
-                             "p1": SCHEMA["tables"].get(t, {}).get("p1", "unknown"),
-                             "later": SCHEMA["tables"].get(t, {}).get("later", "unknown")} for t in sorted(names)}, "errors": errors}
+                             "p1": schema["tables"].get(t, {}).get("p1", "unknown"),
+                             "later": schema["tables"].get(t, {}).get("later", "unknown")} for t in sorted(names)}, "errors": errors}
     compatible = names == expected and not any(e["kind"] == "unsupported_structure" for e in errors)
     if compatible:
         refs = conn.execute("SELECT count(*) FROM BusinessAssessmentCycle WHERE ruleId IS NOT NULL").fetchone()[0]
@@ -235,7 +251,7 @@ def preflight(conn):
         unknown_codes = sum(r["code"] not in PERMISSIONS for r in rows(conn, "AnnualGoalPermission"))
         if unknown_codes:
             errors.append({"kind": "unknown_legacy_permission", "count": unknown_codes})
-        for table, field, parent in [
+        references = [
             ("RoleAnnualGoalPermission", "annualGoalPermissionId", "AnnualGoalPermission"),
             ("RoleAnnualGoalPermission", "departmentOrgNodeId", "OrgNode"),
             ("BusinessAssessmentRuleSubject", "ruleId", "BusinessAssessmentRule"),
@@ -244,8 +260,12 @@ def preflight(conn):
             ("BusinessAssessmentResult", "cycleId", "BusinessAssessmentCycle"),
             ("BusinessAssessmentResult", "subjectId", "BusinessAssessmentSubject"),
             ("BusinessAssessmentSummary", "cycleId", "BusinessAssessmentCycle"),
-        ]:
-            count = conn.execute("SELECT count(*) FROM " + quote(table) + " s LEFT JOIN " + quote(parent) + " p ON s." + quote(field) + "=p.id WHERE s." + quote(field) + " IS NOT NULL AND s." + quote(field) + "!='' AND p.id IS NULL").fetchone()[0]
+        ]
+        required_references = {(r["table"], r["field"], r["parent"]) for r in schema.get("logicalReferences", [])}
+        references += sorted(required_references)
+        for table, field, parent in references:
+            empty_filter = "" if (table, field, parent) in required_references else " AND s." + quote(field) + "!=''"
+            count = conn.execute("SELECT count(*) FROM " + quote(table) + " s LEFT JOIN " + quote(parent) + " p ON s." + quote(field) + "=p.id WHERE s." + quote(field) + " IS NOT NULL" + empty_filter + " AND p.id IS NULL").fetchone()[0]
             if count:
                 errors.append({"kind": "business_reference", "table": table, "field": field, "parent": parent, "count": count})
         report["permissionReview"] = permission_review(conn)
@@ -275,25 +295,26 @@ def reviewed(report, review_path):
     return report
 
 
-def archive(conn):
-    return {"formatVersion": 1, "sourceVersion": SCHEMA["version"], "sourceDataSha256": data_fingerprint(conn),
+def archive(conn, baseline=None):
+    schema = baseline if baseline is not None else SCHEMA
+    return {"formatVersion": 1, "sourceVersion": schema["version"], "sourceDataSha256": data_fingerprint(conn),
             "tables": {t: {"sql": table_sql(conn, t), "columns": column_shape(conn, t), "rows": ordered(rows(conn, t))} for t in sorted(RETIRED)},
             "cycleLegacyReferences": ordered([{"id": r["id"], "ruleId": r["ruleId"]} for r in rows(conn, "BusinessAssessmentCycle")])}
 
 
-def prepare(source, run_dir, review=None):
+def prepare(source, run_dir, review=None, baseline=None):
     run = artifacts(run_dir)
     run.mkdir(mode=0o700, parents=True, exist_ok=False)
     frozen = run / "source.db"
     sha = snapshot(source, frozen)
     conn = readonly(frozen)
     try:
-        report = reviewed(preflight(conn), review)
+        report = reviewed(preflight(conn, baseline), review)
         report["snapshotSha256"] = sha
         write_json(run / "preflight.json", report)
         if not report["ready"]:
             raise ValueError("Preflight blocked; source unchanged, see restricted preflight.json")
-        write_json(run / "archive.json", archive(conn))
+        write_json(run / "archive.json", archive(conn, baseline))
         write_json(run / "archive-manifest.json", {"archiveSha256": file_hash(run / "archive.json"), "sourceDataSha256": report["sourceDataSha256"],
                                                   "retiredCounts": {t: report["tables"][t]["count"] for t in sorted(RETIRED)}})
     finally:
@@ -302,14 +323,15 @@ def prepare(source, run_dir, review=None):
     return run
 
 
-def validate(source, target, archived):
-    errors, expected = [], set(SCHEMA["tables"]) - RETIRED
-    if canonical(archived) != canonical(archive(source)):
+def validate(source, target, archived, baseline=None):
+    schema = baseline if baseline is not None else SCHEMA
+    errors, expected = [], set(schema["tables"]) - RETIRED
+    if canonical(archived) != canonical(archive(source, schema)):
         errors.append({"kind": "archive_mismatch"})
     if tables(target) != expected:
         errors.append({"kind": "target_tables"})
     for table in sorted(expected & tables(target)):
-        before, spec = rows(source, table), SCHEMA["tables"][table]
+        before, spec = rows(source, table), schema["tables"][table]
         expected_cols = spec["columns"]
         if table == "BusinessAssessmentCycle":
             before = [{k: v for k, v in r.items() if k != "ruleId"} for r in before]
@@ -335,15 +357,17 @@ def validate(source, target, archived):
     added = [r for r in target_history if r["migration_name"] == MIGRATION]
     if len(added) != 1 or not added[0]["finished_at"] or added[0]["checksum"] != file_hash(HERE / "p1-migrations" / MIGRATION / "migration.sql"):
         errors.append({"kind": "missing_p1_migration"})
-    return {"formatVersion": 1, "ready": not errors, "targetVersion": SCHEMA["target"], "businessTables": len(tables(target)),
+    return {"formatVersion": 1, "ready": not errors, "sourceVersion": schema["version"], "targetVersion": schema["target"], "businessTables": len(tables(target)),
+            "preservedSchemaDifferences": schema.get("provenance", {}).get("retainedSchemaDifferences", {}),
             "preservedExistingForeignKeyFindings": len(source_fk), "archiveCounts": {t: len(archived["tables"][t]["rows"]) for t in sorted(RETIRED)}, "errors": errors}
 
 
-def import_database(source, target, run_dir, review=None):
+def import_database(source, target, run_dir, review=None, baseline=None):
+    schema = baseline if baseline is not None else SCHEMA
     target = artifacts(target)
     if target == Path(source).resolve() or target.exists():
         raise ValueError("Target must be a new file; source or existing databases are never overwritten")
-    run = prepare(source, run_dir, review)
+    run = prepare(source, run_dir, review, schema)
     # Recheck the persisted archive before any contraction is attempted.
     receipt = json.loads((run / "archive-manifest.json").read_text(encoding="utf-8"))
     if file_hash(run / "archive.json") != receipt["archiveSha256"]:
@@ -351,7 +375,7 @@ def import_database(source, target, run_dir, review=None):
     snapshot(run / "source.db", target)
     history = run / "migrations"
     history.mkdir()
-    for name, checksum in SCHEMA["migrations"].items():
+    for name, checksum in schema["migrations"].items():
         path = ROOT / "db/prisma/migrations" / name / "migration.sql"
         content = historical_migration_bytes(path, checksum)
         (history / name).mkdir()
@@ -368,7 +392,7 @@ def import_database(source, target, run_dir, review=None):
         raise ValueError("Migration failed; preserve target and run directory for diagnosis")
     src, dst = readonly(run / "source.db"), readonly(target)
     try:
-        report = validate(src, dst, json.loads((run / "archive.json").read_text(encoding="utf-8")))
+        report = validate(src, dst, json.loads((run / "archive.json").read_text(encoding="utf-8")), schema)
         write_json(run / "validation.json", report)
         if not report["ready"]:
             raise ValueError("Validation failed: " + canonical(report["errors"]))
@@ -386,8 +410,10 @@ def main():
     parser.add_argument("--output", required=True, help="New report file, or new run directory for prepare/import")
     parser.add_argument("--archive")
     parser.add_argument("--review", help="Exact snapshot-bound review of existing untouched defects; not a blanket bypass")
+    parser.add_argument("--baseline", choices=BASELINES, default="local-v1", help="Explicit reviewed source schema; default remains local-v1")
     args = parser.parse_args()
     try:
+        baseline = load_baseline(args.baseline)
         if args.command == "snapshot":
             if not args.target:
                 raise ValueError("--target required")
@@ -396,25 +422,25 @@ def main():
             Path(args.target).chmod(0o400)
             report = {"ready": True}
         elif args.command == "prepare":
-            run = prepare(args.source, args.output, args.review)
+            run = prepare(args.source, args.output, args.review, baseline)
             report = {"ready": True, "prepared": str(run), "sourceUnchanged": True}
         elif args.command == "import":
             if not args.target:
                 raise ValueError("--target required")
-            report = import_database(args.source, args.target, args.output, args.review)
+            report = import_database(args.source, args.target, args.output, args.review, baseline)
         else:
             src = readonly(args.source)
             try:
                 src.execute("BEGIN")
                 if args.command == "preflight":
-                    report = reviewed(preflight(src), args.review)
+                    report = reviewed(preflight(src, baseline), args.review)
                 else:
                     if not args.target or not args.archive:
                         raise ValueError("--target and --archive required")
                     dst = readonly(args.target)
                     try:
                         dst.execute("BEGIN")
-                        report = validate(src, dst, json.loads(Path(args.archive).read_text(encoding="utf-8")))
+                        report = validate(src, dst, json.loads(Path(args.archive).read_text(encoding="utf-8")), baseline)
                     finally:
                         dst.close()
                 write_json(args.output, report)
