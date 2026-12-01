@@ -14,7 +14,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
-SCHEMA = json.loads((HERE / "source-v1.json").read_text())
+SCHEMA = json.loads((HERE / "source-v1.json").read_text(encoding="utf-8"))
 RETIRED = {name for name, spec in SCHEMA["tables"].items() if spec["p1"] == "archive"}
 MIGRATION = "20261201100000_p1_retire_legacy_models"
 PERMISSIONS = {
@@ -42,6 +42,28 @@ def file_hash(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
+def historical_migration_bytes(path, expected):
+    raw = Path(path).read_bytes()
+    for candidate in (raw, raw.replace(b"\r\n", b"\n")):
+        if hashlib.sha256(candidate).hexdigest() == expected:
+            return candidate
+    raise ValueError("Local historical migration changed: " + str(path))
+
+
+def historical_checksum_matches(name, stored, expected):
+    if stored == expected:
+        return True
+    if expected is None:
+        return False
+    try:
+        baseline = historical_migration_bytes(ROOT / "db/prisma/migrations" / name / "migration.sql", expected)
+    except (OSError, ValueError):
+        return False
+    # Only line-ending equivalents of the independently verified baseline qualify.
+    lf = baseline.replace(b"\r\n", b"\n")
+    return stored in {hashlib.sha256(v).hexdigest() for v in (lf, lf.replace(b"\n", b"\r\n"))}
+
+
 def sql_tokens(sql):
     # Prisma changes whitespace around punctuation; retain quoted literal content.
     return re.findall(r"'(?:''|[^'])*'|\"(?:\"\"|[^\"])*\"|`[^`]*`|\[[^\]]*\]|\w+|[^\s]", sql)
@@ -58,7 +80,7 @@ def write_json(path, value):
     path = artifacts(path)
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "w") as stream:
+    with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
         stream.write(json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False) + "\n")
 
 
@@ -91,6 +113,31 @@ def table_sql(conn, table):
 
 def index_shape(conn, table):
     return sorted(sql_tokens(r[0]) for r in conn.execute("SELECT sql FROM sqlite_master WHERE type='index' AND tbl_name=? AND sql IS NOT NULL", (table,)))
+
+
+def structure_difference(conn, table, spec):
+    expected_columns = {c[0]: c[1:] for c in spec["columns"]}
+    actual_columns = {c[0]: c[1:] for c in column_shape(conn, table)}
+    actual_sql = table_sql(conn, table)
+    actual_indexes = index_shape(conn, table)
+    expected_indexes = sorted(map(sql_tokens, spec["indexes"]))
+    details = {}
+    if actual_columns != expected_columns:
+        details["columns"] = {
+            "missing": sorted(expected_columns.keys() - actual_columns.keys()),
+            "extra": sorted(actual_columns.keys() - expected_columns.keys()),
+            "changed": {name: {"expected": expected_columns[name], "actual": actual_columns[name]}
+                        for name in sorted(expected_columns.keys() & actual_columns.keys())
+                        if expected_columns[name] != actual_columns[name]},
+        }
+    if sql_tokens(actual_sql) != sql_tokens(spec["sql"]):
+        details["tableSql"] = {"expected": spec["sql"], "actual": actual_sql}
+    if actual_indexes != expected_indexes:
+        details["indexes"] = {
+            "missing": [i for i in expected_indexes if i not in actual_indexes],
+            "extra": [i for i in actual_indexes if i not in expected_indexes],
+        }
+    return details
 
 
 def data_fingerprint(conn):
@@ -140,10 +187,9 @@ def preflight(conn):
         errors.append({"kind": "unsupported_views_or_triggers", "objects": objects})
     for table in sorted(names & expected):
         spec = SCHEMA["tables"][table]
-        if (column_shape(conn, table) != sorted(spec["columns"], key=lambda r: r[0]) or
-                sql_tokens(table_sql(conn, table)) != sql_tokens(spec["sql"]) or
-                index_shape(conn, table) != sorted(map(sql_tokens, spec["indexes"]))):
-            errors.append({"kind": "unsupported_structure", "table": table})
+        details = structure_difference(conn, table, spec)
+        if details:
+            errors.append({"kind": "unsupported_structure", "table": table, "details": details})
     integrity = [r[0] for r in conn.execute("PRAGMA integrity_check")]
     if integrity != ["ok"]:
         errors.append({"kind": "integrity_check", "details": integrity})
@@ -159,8 +205,11 @@ def preflight(conn):
         if any(not r["finished_at"] and not r["rolled_back_at"] for r in history):
             errors.append({"kind": "unfinished_migration"})
         if set(applied) != set(SCHEMA["migrations"]):
-            errors.append({"kind": "unsupported_migration_history"})
-        changed = sorted(n for n, r in applied.items() if r["checksum"] != SCHEMA["migrations"].get(n))
+            errors.append({"kind": "unsupported_migration_history",
+                           "missing": sorted(set(SCHEMA["migrations"]) - set(applied)),
+                           "extra": sorted(set(applied) - set(SCHEMA["migrations"]))})
+        changed = sorted(n for n, r in applied.items()
+                         if not historical_checksum_matches(n, r["checksum"], SCHEMA["migrations"].get(n)))
         if changed:
             errors.append({"kind": "migration_checksum_mismatch", "migrations": changed})
     report = {"formatVersion": 1, "sourceVersion": SCHEMA["version"], "targetVersion": SCHEMA["target"],
@@ -209,7 +258,7 @@ def preflight(conn):
 def reviewed(report, review_path):
     if not review_path:
         return report
-    review = json.loads(Path(review_path).read_text())
+    review = json.loads(Path(review_path).read_text(encoding="utf-8"))
     if not report.get("sourceDataSha256") or review.get("sourceDataSha256") != report["sourceDataSha256"]:
         raise ValueError("Review does not match this source dataset; review the new snapshot separately")
     accepted = review.get("acceptedFindings", [])
@@ -296,7 +345,7 @@ def import_database(source, target, run_dir, review=None):
         raise ValueError("Target must be a new file; source or existing databases are never overwritten")
     run = prepare(source, run_dir, review)
     # Recheck the persisted archive before any contraction is attempted.
-    receipt = json.loads((run / "archive-manifest.json").read_text())
+    receipt = json.loads((run / "archive-manifest.json").read_text(encoding="utf-8"))
     if file_hash(run / "archive.json") != receipt["archiveSha256"]:
         raise ValueError("Archive checksum mismatch")
     snapshot(run / "source.db", target)
@@ -304,10 +353,9 @@ def import_database(source, target, run_dir, review=None):
     history.mkdir()
     for name, checksum in SCHEMA["migrations"].items():
         path = ROOT / "db/prisma/migrations" / name / "migration.sql"
-        if file_hash(path) != checksum:
-            raise ValueError("Local historical migration changed: " + name)
+        content = historical_migration_bytes(path, checksum)
         (history / name).mkdir()
-        shutil.copyfile(path, history / name / "migration.sql")
+        (history / name / "migration.sql").write_bytes(content)
     shutil.copytree(HERE / "p1-migrations" / MIGRATION, history / MIGRATION)
     (history / "migration_lock.toml").write_text('provider = "sqlite"\n')
     config = run / "prisma.config.ts"
@@ -320,7 +368,7 @@ def import_database(source, target, run_dir, review=None):
         raise ValueError("Migration failed; preserve target and run directory for diagnosis")
     src, dst = readonly(run / "source.db"), readonly(target)
     try:
-        report = validate(src, dst, json.loads((run / "archive.json").read_text()))
+        report = validate(src, dst, json.loads((run / "archive.json").read_text(encoding="utf-8")))
         write_json(run / "validation.json", report)
         if not report["ready"]:
             raise ValueError("Validation failed: " + canonical(report["errors"]))
@@ -366,7 +414,7 @@ def main():
                     dst = readonly(args.target)
                     try:
                         dst.execute("BEGIN")
-                        report = validate(src, dst, json.loads(Path(args.archive).read_text()))
+                        report = validate(src, dst, json.loads(Path(args.archive).read_text(encoding="utf-8")))
                     finally:
                         dst.close()
                 write_json(args.output, report)

@@ -7,6 +7,7 @@ import sqlite3
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location("p1", HERE / "p1.py")
@@ -59,6 +60,99 @@ def fixture(path, empty=False):
         insert(conn, "AuditEvent", id="audit-native", module="TALENT", actionCode="FIXTURE", actionName="synthetic")
     conn.commit()
     conn.close()
+
+
+class PreflightDiagnosticsTests(unittest.TestCase):
+    def test_crlf_history_matches_only_verified_baseline_content(self):
+        name, expected = next(iter(p1.SCHEMA["migrations"].items()))
+        path = p1.ROOT / "db/prisma/migrations" / name / "migration.sql"
+        baseline = p1.historical_migration_bytes(path, expected)
+        crlf = baseline.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
+        checksum = p1.hashlib.sha256(crlf).hexdigest()
+        with sqlite3.connect(self.path) as conn:
+            conn.execute('UPDATE _prisma_migrations SET checksum=? WHERE migration_name=?', (checksum, name))
+        self.assertTrue(self.report()["ready"])
+        with mock.patch.object(Path, "read_bytes", return_value=crlf):
+            self.assertEqual(p1.historical_migration_bytes(path, expected), baseline)
+        with mock.patch.object(Path, "read_bytes", return_value=crlf + b"-- edited"):
+            self.assertFalse(p1.historical_checksum_matches(name, checksum, expected))
+            with self.assertRaises(ValueError):
+                p1.historical_migration_bytes(path, expected)
+
+    def test_baseline_and_reports_use_utf8_under_windows_default_encoding(self):
+        original_read = Path.read_text
+
+        def windows_read(path, *args, **kwargs):
+            kwargs.setdefault("encoding", "cp936")
+            return original_read(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "read_text", windows_read):
+            spec = importlib.util.spec_from_file_location("p1_windows", HERE / "p1.py")
+            windows = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(windows)
+        self.assertEqual(windows.SCHEMA, p1.SCHEMA)
+        report_path = Path(self.directory.name) / "utf8.json"
+        report = {"reason": "中文审核依据与员工归档 🧪"}
+        real_fdopen = os.fdopen
+
+        def windows_fdopen(*args, **kwargs):
+            kwargs.setdefault("encoding", "cp936")
+            return real_fdopen(*args, **kwargs)
+
+        with mock.patch.object(os, "fdopen", windows_fdopen):
+            windows.write_json(report_path, report)
+        self.assertEqual(json.loads(report_path.read_bytes().decode("utf-8")), report)
+        self.assertNotIn(b"\r\n", report_path.read_bytes())
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory(prefix="depot-p1-diagnostics-")
+        self.addCleanup(self.directory.cleanup)
+        self.path = Path(self.directory.name) / "source.db"
+        fixture(self.path, empty=True)
+
+    def report(self):
+        conn = p1.readonly(self.path)
+        try:
+            return p1.preflight(conn)
+        finally:
+            conn.close()
+
+    def test_extra_column_reports_definition_without_allowing_review(self):
+        with sqlite3.connect(self.path) as conn:
+            conn.execute('ALTER TABLE Project ADD COLUMN deploymentOnly TEXT')
+        report = self.report()
+        self.assertFalse(report["ready"])
+        finding = next(e for e in report["errors"] if e["kind"] == "unsupported_structure")
+        self.assertEqual(finding["table"], "Project")
+        self.assertEqual(finding["details"]["columns"]["extra"], ["deploymentOnly"])
+        self.assertIn("deploymentOnly", finding["details"]["tableSql"]["actual"])
+        self.assertNotIn("deploymentOnly", finding["details"]["tableSql"]["expected"])
+        review = Path(self.directory.name) / "review.json"
+        review.write_text(json.dumps({"sourceDataSha256": report.get("sourceDataSha256"),
+                                      "acceptedFindings": [{"finding": finding, "reason": "test"}]}))
+        with self.assertRaises(ValueError):
+            p1.reviewed(report, review)
+
+    def test_index_difference_is_separate_from_column_or_ddl_difference(self):
+        with sqlite3.connect(self.path) as conn:
+            conn.execute('CREATE INDEX deployment_only_idx ON Project(id)')
+        report = self.report()
+        self.assertFalse(report["ready"])
+        finding = next(e for e in report["errors"] if e["kind"] == "unsupported_structure")
+        self.assertEqual(set(finding["details"]), {"indexes"})
+        self.assertEqual(len(finding["details"]["indexes"]["extra"]), 1)
+        self.assertEqual(finding["details"]["indexes"]["missing"], [])
+
+    def test_history_difference_lists_missing_and_extra_names(self):
+        original = next(iter(p1.SCHEMA["migrations"]))
+        with sqlite3.connect(self.path) as conn:
+            conn.execute('UPDATE _prisma_migrations SET migration_name=? WHERE migration_name=?',
+                         ("deployment_only", original))
+        report = self.report()
+        self.assertFalse(report["ready"])
+        finding = next(e for e in report["errors"] if e["kind"] == "unsupported_migration_history")
+        self.assertEqual(finding["missing"], [original])
+        self.assertEqual(finding["extra"], ["deployment_only"])
 
 
 class ConversionTests(unittest.TestCase):
